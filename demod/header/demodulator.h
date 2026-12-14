@@ -16,12 +16,14 @@ typedef enum {
     DEMOD_KIND_AM,
     DEMOD_KIND_FM,
     DEMOD_KIND_GMSK,
+    DEMOD_KIND_RAW_IQ,
 } demod_kind_t;
 
 typedef struct {
     void (*on_bit)(void *user, uint8_t bit);
     void (*on_channel_bit)(void *user, unsigned int channel, uint8_t bit);
     void (*on_float)(void *user, float sample);
+    void (*on_raw_iq)(void *user, const unsigned char *samples, uint32_t length);
     void *user;
 } demod_output_t;
 
@@ -51,6 +53,7 @@ typedef struct {
     demod_kind_t kind;
     int input_fs;
     _Atomic int squelch_update_pending;
+    demod_output_t raw_output;
     _Atomic int requested_squelch_enabled;
     _Atomic float requested_squelch_dbfs;
     _Atomic int frequency_offset_update_pending;

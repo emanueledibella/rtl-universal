@@ -19,6 +19,9 @@ int demodulator_init(demodulator_t *ctx, const demod_config_t *config, const dem
     atomic_init(&ctx->requested_filter_width_hz, 0);
 
     switch (config->kind) {
+    case DEMOD_KIND_RAW_IQ:
+        ctx->raw_output = *output;
+        return output->on_raw_iq != NULL;
     case DEMOD_KIND_AM: {
         am_demod_config_t am_cfg;
         memset(&am_cfg, 0, sizeof(am_cfg));
@@ -105,6 +108,9 @@ void demodulator_process_raw_iq_u8(demodulator_t *ctx, const unsigned char *buf,
     }
 
     switch (ctx->kind) {
+    case DEMOD_KIND_RAW_IQ:
+        ctx->raw_output.on_raw_iq(ctx->raw_output.user, buf, len);
+        break;
     case DEMOD_KIND_AM:
         am_demod_process_raw_iq_u8(&ctx->u.am, buf, len);
         break;
@@ -150,6 +156,8 @@ int demodulator_set_frequency_offset(demodulator_t *ctx, float offset_hz) {
             if (fabsf(combined) > 0.5f * (float)ctx->input_fs) return 0;
         }
     }
+    /* RAW_IQ stays at the tuner center. Its external decoder receives the
+     * channel offset separately; shifting here would apply it twice. */
     atomic_store_explicit(&ctx->requested_frequency_offset_hz, offset_hz,
                           memory_order_relaxed);
     atomic_store_explicit(&ctx->frequency_offset_update_pending, 1,

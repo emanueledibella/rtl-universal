@@ -5,11 +5,14 @@ import { randomUUID } from 'node:crypto';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
+import { TetraDecoder } from './tetra.mjs';
+import { TetraSearch, searchCenters } from './tetra-search.mjs';
 
 const uiDirectory = fileURLToPath(new URL('.', import.meta.url));
 const projectRoot = resolve(uiDirectory, '..');
 const receiverBinary = process.env.RTL_UNIVERSAL_BIN || join(projectRoot, 'rtl-universal');
 const rtlPowerBinary = process.env.RTL_POWER_BIN || 'rtl_power';
+const tetraBinary = process.env.RTL_TETRA_BIN || join(projectRoot, 'build/tetra/rtl-tetra');
 const host = process.env.RTL_UI_HOST || '127.0.0.1';
 const port = Number.parseInt(process.env.RTL_UI_PORT || '4173', 10);
 
@@ -49,11 +52,16 @@ function sendJson(response, status, value) {
 
 function broadcast(value) {
   const payload = `data: ${JSON.stringify(value)}\n\n`;
-  for (const response of clients) response.write(payload);
+  for (const response of clients) {
+    if (value.payload?.event === 'audio' && response.writableLength > 262144) continue;
+    response.write(payload);
+  }
 }
 
 function updateState(patch) {
   currentState = { ...currentState, ...patch };
+  currentState.liveConfig = activeSession?.kind === 'live' ? { ...activeSession.config } : null;
+  currentState.tetraSearch = activeSession?.tetraSearchState || null;
   broadcast({ type: 'state', ...currentState });
 }
 
@@ -190,6 +198,8 @@ async function stopActive(reason = 'user') {
   }
   activeSession = null;
   session.stopping = true;
+  session.tetraSearch?.stop('session-stopped');
+  await session.tetra?.stop();
   updateState({ status: 'stopping', sessionId: null });
   broadcast({ type: 'diagnostic', level: 'info', message: `Stopping ${session.kind} session (${reason})` });
 
@@ -211,6 +221,8 @@ async function stopActive(reason = 'user') {
 
 function trackChild(child, session) {
   child.on('error', (error) => {
+    session.tetraSearch?.stop('receiver-error');
+    void session.tetra?.stop();
     broadcast({ type: 'diagnostic', level: 'error', message: error.message });
     if (activeSession?.id === session.id) {
       activeSession = null;
@@ -224,6 +236,8 @@ function trackChild(child, session) {
     }
   });
   child.on('exit', (code, signal) => {
+    session.tetraSearch?.stop('receiver-exit');
+    void session.tetra?.stop();
     broadcast({
       type: 'process_exit',
       sessionId: session.id,
@@ -251,10 +265,14 @@ async function startLive(config) {
     throw new Error(`Receiver binary not found at ${receiverBinary}; run make first`);
   }
   const protocol = optionalText(config.protocol, 'voice').toLowerCase();
-  if (!['voice', 'adsb', 'ais', 'sonde', 'sstv'].includes(protocol)) {
+  if (!['voice', 'adsb', 'ais', 'sonde', 'sstv', 'tetra'].includes(protocol)) {
     throw new Error('Unsupported live protocol');
   }
-  const defaults = { voice: 145.5, adsb: 1090, ais: 162, sonde: 403, sstv: 145.8 };
+  if (protocol === 'tetra' && !existsSync(tetraBinary)) {
+    throw new Error('Decoder TETRA non installato: esegui make tetra e riavvia Live');
+  }
+  const tetraSlot = integerNumber(config.tetraSlot ?? 0, 'TETRA slot', 0, 4);
+  const defaults = { voice: 145.5, adsb: 1090, ais: 162, sonde: 403, sstv: 145.8, tetra: 391.85 };
   const frequencyMhz = finiteNumber(config.frequencyMhz ?? defaults[protocol], 'frequency', 10, 1766);
   const fftSize = integerNumber(config.fftSize ?? 1024, 'FFT size', 256, 4096);
   if ((fftSize & (fftSize - 1)) !== 0) throw new Error('FFT size must be a power of two');
@@ -281,7 +299,9 @@ async function startLive(config) {
   const tunerBandwidth = integerNumber(config.tunerBandwidth ?? 0, 'tuner bandwidth', 0, 3200000);
   if (tunerBandwidth > 0) args.push('--bw', String(tunerBandwidth));
 
-  if (protocol === 'voice') {
+  if (protocol === 'tetra') {
+    args.push('--tetra-iq-fd', '5');
+  } else if (protocol === 'voice') {
     const demod = optionalText(config.demod, 'fm').toLowerCase();
     if (!['fm', 'am'].includes(demod)) throw new Error('Voice demodulation must be FM or AM');
     const sampleRate = integerNumber(config.sampleRate ?? 2400000, 'sample rate', 225001, 3200000);
@@ -316,7 +336,7 @@ async function startLive(config) {
   await stopActive('switch-to-live');
   const child = spawn(receiverBinary, args, {
     cwd: projectRoot,
-    stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe', ...(protocol === 'tetra' ? ['pipe'] : [])],
   });
   const session = {
     id: randomUUID(),
@@ -332,9 +352,36 @@ async function startLive(config) {
       manualGain,
       gainDb,
       appliedGainDb: null,
+      tetraSlot,
     },
   };
   activeSession = session;
+  if (protocol === 'tetra') {
+    session.tetraCenterHz = Math.round(frequencyMhz * 1e6);
+    session.tetraCarrierHz = session.tetraCenterHz;
+    session.tetra = new TetraDecoder({
+      binary: tetraBinary, source: child.stdio[5],
+      onPayload: (payload) => {
+        if (activeSession !== session || session.stopping) return;
+        if (payload.event === 'status' || payload.event === 'reset') session.tetraStatus = payload;
+        session.tetraSearch?.onPayload(payload);
+        broadcast({ type: 'decoder', sessionId: session.id, payload });
+      },
+      onError: (error) => {
+        if (activeSession !== session || session.stopping) return;
+        session.tetraSearch?.stop('decoder-error');
+        broadcast({ type: 'diagnostic', level: 'error', message: error.message });
+        void queueSessionTransition(async () => {
+          if (activeSession !== session) return;
+          await stopActive('tetra-decoder-error');
+          updateState({ status: 'error' });
+        });
+      },
+      onDiagnostic: (message) => broadcast({ type: 'diagnostic', level: 'error', message }),
+    });
+    void session.tetra.retune({ centerHz: Math.round(frequencyMhz * 1e6),
+      carrierHz: Math.round(frequencyMhz * 1e6), slot: tetraSlot });
+  }
   trackChild(child, session);
 
   attachLineReader(child.stdout, (line) => {
@@ -362,10 +409,16 @@ async function startLive(config) {
     }
     const tuned = trimmed.match(/\[CONTROL] event=tuned frequency_hz=(\d+)/);
     if (tuned) {
+      session.tetraCenterHz = Number(tuned[1]);
+      session.tetraCarrierHz = Number(tuned[1]);
+      if (session.tetra) completeTetraTune(session, Number(tuned[1]), Number(tuned[1]));
       broadcast({ type: 'tuned', sessionId: session.id, frequency_hz: Number(tuned[1]) });
     }
     const channel = trimmed.match(/\[CONTROL] event=channel frequency_hz=(\d+) center_hz=(\d+) offset_hz=([-+\d.]+)/);
     if (channel) {
+      session.tetraCenterHz = Number(channel[2]);
+      session.tetraCarrierHz = Number(channel[1]);
+      if (session.tetra) completeTetraTune(session, Number(channel[2]), Number(channel[1]));
       broadcast({
         type: 'channel_tuned',
         sessionId: session.id,
@@ -375,6 +428,15 @@ async function startLive(config) {
       });
     }
     const gainChanged = trimmed.match(/\[(?:CONTROL|RX)] event=gain mode=(auto|manual)(?: requested_db=(\d+) applied_db=([-+\d.]+))?/);
+    if (session.tetra && /\[CONTROL] event=(?:tune|channel)-failed/.test(trimmed)) {
+      session.pendingSearchTune?.finish(new Error('Il ricevitore ha rifiutato la sintonia TETRA'));
+      session.config.frequencyMhz = session.tetraCenterHz / 1e6;
+      session.config.channelFrequencyMhz = session.tetraCarrierHz / 1e6;
+      void session.tetra.retune({ centerHz: session.tetraCenterHz,
+        carrierHz: session.tetraCarrierHz, slot: session.config.tetraSlot });
+      updateState({ frequencyMhz: session.config.frequencyMhz,
+        channelFrequencyMhz: session.config.channelFrequencyMhz });
+    }
     if (gainChanged) {
       const manualGain = gainChanged[1] === 'manual';
       const gainDb = manualGain ? Number(gainChanged[2]) : Number(session.config.gainDb ?? 20);
@@ -446,8 +508,10 @@ async function startLive(config) {
   attachLineReader(child.stdio[3], (line) => {
     try {
       const payload = JSON.parse(line);
+      session.tetraSearch?.onSpectrum(payload);
       if (!session.seenSpectrum) {
         session.seenSpectrum = true;
+        session.startPendingSearchTune?.();
         updateState({
           mode: 'live',
           status: 'receiving',
@@ -497,9 +561,92 @@ function writeLiveControl(command) {
   return session;
 }
 
-function tuneLive(config) {
+function completeTetraTune(session, centerHz, carrierHz) {
+  const pending = session.pendingSearchTune;
+  const matches = pending && pending.centerHz === centerHz && pending.carrierHz === carrierHz;
+  void session.tetra.retune({ centerHz, carrierHz, slot: session.config.tetraSlot,
+    grant: matches ? pending.grant : null }).then(() => {
+    if (matches && session.pendingSearchTune === pending) {
+      pending.finish(null, { generation: session.tetra.generation });
+    }
+  });
+}
+
+function tuneForTetraSearch(session, { centerHz, carrierHz, grant, signal }) {
+  if (activeSession !== session || session.stopping || signal.aborted) {
+    return Promise.reject(new Error('Ricerca TETRA annullata'));
+  }
+  const currentCenter = session.tetraCenterHz;
+  centerHz ??= Math.abs(carrierHz - currentCenter) <= 1100000 ? currentCenter : carrierHz;
+  return new Promise((resolveTune, rejectTune) => {
+    const pending = { centerHz, carrierHz, grant };
+    const cancel = () => pending.finish(new Error('Ricerca TETRA annullata'));
+    const timer = setTimeout(() => pending.finish(new Error('Nessuna conferma di sintonia dal ricevitore')), 5000);
+    pending.finish = (error, value) => {
+      if (session.pendingSearchTune !== pending) return;
+      session.pendingSearchTune = null;
+      session.startPendingSearchTune = null;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      if (error) rejectTune(error); else resolveTune(value);
+    };
+    session.pendingSearchTune = pending;
+    signal.addEventListener('abort', cancel, { once: true });
+    const sendTune = () => {
+      if (session.pendingSearchTune !== pending || signal.aborted) return;
+      try {
+        if (centerHz !== currentCenter) {
+          // A center change places this candidate at the center. Sweep centers
+          // and out-of-span traffic grants both use this case.
+          pending.carrierHz = centerHz;
+          tuneLive({ frequencyMhz: centerHz / 1e6 }, { fromSearch: true });
+        } else {
+          selectLiveChannel({ frequencyMhz: carrierHz / 1e6 }, { fromSearch: true });
+        }
+      } catch (error) { pending.finish(error); }
+    };
+    if (session.seenSpectrum) sendTune();
+    else session.startPendingSearchTune = sendTune;
+  });
+}
+
+function setTetraSearch(config) {
+  const session = activeSession;
+  if (!session?.tetra || session.stopping) throw new Error('Avvia prima una sessione Live TETRA');
+  if (config.action === 'stop') {
+    session.tetraSearch?.stop('user');
+    return session.tetraSearch?.snapshot() || { status: 'stopped', running: false };
+  }
+  if (config.action !== 'start') throw new Error('Azione di ricerca TETRA non valida');
+  const startHz = Math.round(finiteNumber(config.startMhz ?? 390, 'inizio ricerca', 10, 1766) * 1e6);
+  const endHz = Math.round(finiteNumber(config.endMhz ?? 395, 'fine ricerca', 10, 1766) * 1e6);
+  const dwellMs = integerNumber(config.dwellSeconds ?? 8, 'tempo per canale', 3, 30) * 1000;
+  searchCenters(startHz, endHz);
+  session.tetraSearch?.stop('replaced');
+  session.config.tetraSlot = 0;
+  session.config.tetraSearchStartMhz = startHz / 1e6;
+  session.config.tetraSearchEndMhz = endHz / 1e6;
+  session.config.tetraSearchDwell = dwellMs / 1000;
+  session.tetraSearch = new TetraSearch({ startHz, endHz, dwellMs,
+    sweepMs: Math.max(900, 2000 / Number(session.config.fps || 30)),
+    tune: (options) => tuneForTetraSearch(session, options),
+    publish: (snapshot) => {
+      if (activeSession !== session || session.stopping) return;
+      session.tetraSearchState = snapshot;
+      currentState.tetraSearch = snapshot;
+      broadcast({ type: 'tetra_search', sessionId: session.id, payload: snapshot });
+    },
+  });
+  updateState({});
+  session.tetraSearch.start();
+  return session.tetraSearch.snapshot();
+}
+
+function tuneLive(config, { fromSearch = false } = {}) {
   const frequencyMhz = finiteNumber(config.frequencyMhz, 'frequency', 10, 1766);
   const session = writeLiveControl(`TUNE ${Math.round(frequencyMhz * 1e6)}`);
+  if (!fromSearch) session.tetraSearch?.stop('manual-tune');
+  session.tetra?.suspend();
   session.config.frequencyMhz = frequencyMhz;
   session.config.channelFrequencyMhz = frequencyMhz;
   updateState({
@@ -523,15 +670,23 @@ function liveSampleRate(config) {
   }[config.protocol] || 2_400_000;
 }
 
-function selectLiveChannel(config) {
+function selectLiveChannel(config, { fromSearch = false } = {}) {
   const frequencyMhz = finiteNumber(config.frequencyMhz, 'channel frequency', 10, 1766);
   const session = activeSession;
   if (!session || session.kind !== 'live') throw new Error('No active Live session');
+  if (!fromSearch) session.tetraSearch?.stop('manual-tune');
+  if (session.config.protocol === 'ais' && (session.config.aisChannel ?? 'both') === 'both') {
+    throw new Error('AIS A+B decodes both channels automatically; keep the center at 162.000 MHz');
+  }
   const centerMhz = Number(session.config.frequencyMhz);
   const halfSpanMhz = liveSampleRate(session.config) / 2e6;
   if (Math.abs(frequencyMhz - centerMhz) > halfSpanMhz) {
     throw new Error('Channel frequency is outside the current spectrum span');
   }
+  if (session.tetra && Math.abs(frequencyMhz - centerMhz) > halfSpanMhz - 0.015) {
+    throw new Error('Il canale TETRA deve distare almeno 15 kHz dal bordo dello span');
+  }
+  session.tetra?.suspend();
   writeLiveControl(`CHANNEL ${Math.round(frequencyMhz * 1e6)}`);
   session.config.channelFrequencyMhz = frequencyMhz;
   updateState({
@@ -560,6 +715,7 @@ function setLiveSquelch(config) {
   writeLiveControl(`SQUELCH ${enabled ? 1 : 0} ${thresholdDbfs}`);
   session.config.squelchEnabled = enabled;
   session.config.squelchDbfs = thresholdDbfs;
+  updateState({});
   return { sessionId: session.id, enabled, thresholdDbfs };
 }
 
@@ -721,6 +877,9 @@ function serveStatic(pathname, response) {
     '/index.html': 'index.html',
     '/styles.css': 'styles.css',
     '/app.js': 'app.js',
+    '/preferences.js': 'preferences.js',
+    '/tetra-audio.js': 'tetra-audio.js',
+    '/tetra-status.js': 'tetra-status.js',
   };
   const name = paths[pathname];
   if (!name) return false;
@@ -746,6 +905,12 @@ const server = createServer(async (request, response) => {
         Connection: 'keep-alive',
       });
       response.write(`data: ${JSON.stringify({ type: 'state', ...currentState })}\n\n`);
+      if (activeSession?.tetraStatus) response.write(`data: ${JSON.stringify({
+        type: 'decoder', sessionId: activeSession.id, payload: activeSession.tetraStatus,
+      })}\n\n`);
+      if (activeSession?.tetraSearchState) response.write(`data: ${JSON.stringify({
+        type: 'tetra_search', sessionId: activeSession.id, payload: activeSession.tetraSearchState,
+      })}\n\n`);
       clients.add(response);
       request.on('close', () => clients.delete(response));
       return;
@@ -778,6 +943,11 @@ const server = createServer(async (request, response) => {
     if (request.method === 'POST' && url.pathname === '/api/live/start') {
       const config = await readJsonBody(request);
       sendJson(response, 202, await queueSessionTransition(() => startLive(config)));
+      return;
+    }
+    if (request.method === 'POST' && url.pathname === '/api/tetra/search') {
+      const config = await readJsonBody(request);
+      sendJson(response, 202, await queueSessionTransition(() => setTetraSearch(config)));
       return;
     }
     if (request.method === 'POST' && url.pathname === '/api/live/tune') {
@@ -832,12 +1002,14 @@ const heartbeat = setInterval(() => {
 async function shutdown() {
   clearInterval(heartbeat);
   await stopActive('server-shutdown');
+  for (const response of clients) response.end();
+  clients.clear();
   server.close();
 }
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 server.listen(port, host, () => {
-  console.log(`RTL Universal Studio: http://${host}:${port}`);
+  console.log(`RTL Universal Studio: http://${host}:${server.address().port}`);
   console.log(`Receiver: ${receiverBinary}`);
 });

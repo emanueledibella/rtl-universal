@@ -1,3 +1,12 @@
+import {
+  canRetuneFavorite, loadPreferences, normalizeLiveConfig, normalizePreferences,
+  PREFERENCES_KEY, savePreferences,
+} from './preferences.js';
+import { TetraAudio } from './tetra-audio.js';
+import { tetraSlotLabel, tetraEncryptionLabel } from './tetra-status.js';
+
+const tetraAudio = new TetraAudio();
+
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 
@@ -6,6 +15,7 @@ const elements = {
   liveTune: $('.live-tune'),
   scanTune: $('.scan-tune'),
   liveVisual: $('#live-visual'),
+  liveTuneHint: $('#live-tune-hint'),
   scanVisual: $('#scan-visual'),
   protocol: $('#protocol-select'),
   frequency: $('#frequency-input'),
@@ -65,10 +75,28 @@ const elements = {
   logContent: $('#log-content'),
   logCount: $('#log-count'),
   toast: $('#toast'),
+  favoriteCurrent: $('#favorite-current'),
+  favoriteAdd: $('#favorite-add'),
+  favoritesList: $('#favorites-list'),
+  favoritesCount: $('#favorites-count'),
+  favoritesSearch: $('#favorites-search'),
+  favoritesGroup: $('#favorites-group'),
+  favoritesHint: $('#favorites-hint'),
+  favoriteDialog: $('#favorite-dialog'),
+  favoriteForm: $('#favorite-form'),
+  favoriteDialogTitle: $('#favorite-dialog-title'),
+  favoriteSummary: $('#favorite-summary'),
+  favoriteName: $('#favorite-name'),
+  favoriteGroupName: $('#favorite-group-name'),
+  favoriteGroups: $('#favorite-groups'),
+  favoriteUpdateRow: $('#favorite-update-settings-row'),
+  favoriteUpdate: $('#favorite-update-settings'),
+  favoriteDelete: $('#favorite-delete'),
 };
 
 const protocolDefaults = {
   voice: 145.5,
+  tetra: 391.85,
   adsb: 1090,
   ais: 162,
   sonde: 403,
@@ -81,6 +109,8 @@ const state = {
   processStatus: 'stopped',
   activeSessionId: null,
   protocolSwitchPending: false,
+  favoritePending: false,
+  activeLiveConfig: null,
   centerHz: 145_500_000,
   channelHz: 145_500_000,
   sampleRate: 2_400_000,
@@ -103,6 +133,10 @@ const state = {
   ais: new Map(),
   sonde: new Map(),
   sstv: { event: 'waiting', progress: 0, total: 0, artifactUrl: '', path: '' },
+  tetra: { synchronized: false, slots: [], generation: 0 },
+  tetraGrants: new Map(),
+  tetraSearch: null,
+  tetraSearchPending: false,
   scan: {
     points: new Map(),
     startHz: 50_000_000,
@@ -136,6 +170,262 @@ let gainUpdateTimer = null;
 let channelWheelCommitTimer = null;
 let channelWheelFeedbackTimer = null;
 let protocolSwitchGeneration = 0;
+let controlsProtocol = 'voice';
+let preferencesTimer = null;
+let storageWarningShown = false;
+let favoriteDraft = null;
+let preferences;
+try {
+  preferences = loadPreferences(window.localStorage);
+} catch {
+  preferences = normalizePreferences(null);
+}
+
+function captureLiveConfig() {
+  return normalizeLiveConfig({
+    ...collectLiveConfig(undefined, controlsProtocol),
+    channelFrequencyMhz: state.channelHz / 1e6,
+  });
+}
+
+function rememberProfile() {
+  const config = captureLiveConfig();
+  preferences.settings.profiles[config.protocol] = config;
+  preferences.settings.live = config;
+}
+
+function persistPreferences() {
+  try {
+    savePreferences(window.localStorage, preferences);
+    return true;
+  } catch {
+    if (!storageWarningShown) {
+      toast('Salvataggio non disponibile: il browser non consente di conservare i preferiti.', 'error');
+      storageWarningShown = true;
+    }
+    return false;
+  }
+}
+
+function rememberSettings() {
+  clearTimeout(preferencesTimer);
+  rememberProfile();
+  preferences.settings.mode = state.mode;
+  preferences.settings.scan = collectScanConfig();
+  preferences.settings.audioFormat = elements.audioRecordingFormat.value;
+  preferences.settings.iqFormat = elements.iqRecordingFormat.value;
+  persistPreferences();
+  updateFavoriteSelection();
+}
+
+function scheduleSettingsSave() {
+  clearTimeout(preferencesTimer);
+  preferencesTimer = setTimeout(rememberSettings, 180);
+}
+
+function applyCommonConfig(config) {
+  if (![...elements.device.options].some((option) => option.value === config.device)) {
+    elements.device.add(new Option(`${config.device} · non collegato`, config.device));
+  }
+  elements.device.value = config.device;
+  elements.gainAuto.checked = !config.manualGain;
+  elements.gainInput.value = String(config.gainDb);
+  elements.gainInput.disabled = !config.manualGain;
+  elements.ppm.value = String(config.ppm);
+  elements.tunerBandwidth.value = String(config.tunerBandwidth);
+  state.appliedGainDb = null;
+  renderGainOutput();
+}
+
+function applyLiveConfig(config, resetSpectrum = true) {
+  elements.protocol.value = config.protocol;
+  updateProtocolControls();
+  applyCommonConfig(config);
+  elements.fftSize.value = String(config.fftSize);
+  elements.fpsInput.value = String(config.fps);
+  elements.fpsOutput.textContent = `${config.fps} FPS`;
+  const fields = {
+    'voice-demod': config.demod,
+    'voice-sample-rate': config.sampleRate,
+    'voice-filter-width': config.filterWidth,
+    'voice-filter-type': config.filterType,
+    'squelch-input': config.squelchDbfs,
+    'adsb-latitude': config.latitude,
+    'adsb-longitude': config.longitude,
+    'ais-channel': config.aisChannel,
+    'sstv-mode': config.sstvMode,
+    'save-directory': config.saveDirectory,
+    'tetra-slot': config.tetraSlot,
+    'tetra-search-start': config.tetraSearchStartMhz,
+    'tetra-search-end': config.tetraSearchEndMhz,
+    'tetra-search-dwell': config.tetraSearchDwell,
+  };
+  for (const [id, value] of Object.entries(fields)) {
+    const input = document.getElementById(id);
+    if (input && value !== undefined) input.value = String(value);
+  }
+  if ($('#squelch-enabled')) {
+    $('#squelch-enabled').checked = config.squelchEnabled;
+    $('#squelch-output').textContent = `${config.squelchDbfs} dBFS`;
+  }
+  syncFrequencyEditor(config.frequencyMhz * 1e6);
+  if (resetSpectrum) resetLiveSpectrum(config.protocol, config.frequencyMhz * 1e6);
+  else state.centerHz = config.frequencyMhz * 1e6;
+  state.channelHz = config.channelFrequencyMhz * 1e6;
+  positionLiveChannelMarker();
+  renderDecoder();
+}
+
+function restoreSettings() {
+  const settings = preferences.settings;
+  applyLiveConfig(settings.live);
+  elements.scanStart.value = String(settings.scan.startMhz);
+  elements.scanEnd.value = String(settings.scan.endMhz);
+  elements.scanResolution.value = String(settings.scan.binHz);
+  if (settings.mode === 'scan') applyCommonConfig(settings.scan);
+  elements.audioRecordingFormat.value = settings.audioFormat;
+  elements.iqRecordingFormat.value = settings.iqFormat;
+  setMode(settings.mode);
+}
+
+function matchingFavorite(config = captureLiveConfig()) {
+  return preferences.favorites.find((favorite) =>
+    Math.round(favorite.config.channelFrequencyMhz * 1e6) === Math.round(config.channelFrequencyMhz * 1e6)
+    && canRetuneFavorite(config, favorite.config));
+}
+
+function renderFavorites() {
+  const group = elements.favoritesGroup.value;
+  const groups = [...new Set(preferences.favorites.map((favorite) => favorite.group))].sort();
+  elements.favoritesGroup.innerHTML = '<option value="">Tutte le liste</option>'
+    + groups.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
+  elements.favoritesGroup.value = groups.includes(group) ? group : '';
+  elements.favoriteGroups.innerHTML = groups.map((name) => `<option value="${escapeHtml(name)}"></option>`).join('');
+  const search = elements.favoritesSearch.value.trim().toLocaleLowerCase().replace(',', '.');
+  const favorites = preferences.favorites.filter((favorite) =>
+    (!elements.favoritesGroup.value || favorite.group === elements.favoritesGroup.value)
+    && `${favorite.name} ${favorite.group} ${favorite.config.protocol} ${favorite.config.channelFrequencyMhz.toFixed(6)}`.toLocaleLowerCase().includes(search));
+  const active = state.mode === 'live' ? matchingFavorite()?.id : null;
+  elements.favoritesCount.textContent = String(preferences.favorites.length);
+  elements.favoritesList.innerHTML = favorites.map((favorite) => {
+    const frequency = formatChannelFrequency(favorite.config.channelFrequencyMhz * 1e6);
+    const protocol = favorite.config.protocol === 'voice'
+      ? favorite.config.demod.toUpperCase() : favorite.config.protocol.toUpperCase();
+    return `<div class="favorite-item${favorite.id === active ? ' active' : ''}">
+      <button class="favorite-recall" type="button" data-favorite-id="${escapeHtml(favorite.id)}" aria-label="Richiama ${escapeHtml(favorite.name)} a ${frequency}" aria-pressed="${favorite.id === active}" ${state.favoritePending ? 'disabled' : ''} title="${escapeHtml(favorite.group)} · ${protocol} · Clicca per sintonizzare">
+        <span class="favorite-label">${escapeHtml(favorite.name)}</span><span class="favorite-frequency">${frequency}<small>${protocol}</small></span>
+      </button>
+      <button class="favorite-edit icon-button" type="button" data-edit-favorite="${escapeHtml(favorite.id)}" aria-label="Modifica ${escapeHtml(favorite.name)}" title="Modifica preferito">✎</button>
+    </div>`;
+  }).join('');
+  elements.favoritesHint.textContent = !preferences.favorites.length
+    ? 'Salva il canale sintonizzato con la stellina. Un clic su un preferito richiama frequenza e impostazioni.'
+    : !favorites.length ? 'Nessun preferito corrisponde alla ricerca o alla lista selezionata.'
+      : 'Un clic per richiamare. La matita modifica nome, lista e impostazioni. Salvati in questo browser.';
+  updateFavoriteSelection();
+}
+
+function updateFavoriteSelection() {
+  const active = state.mode === 'live' ? matchingFavorite()?.id : null;
+  for (const button of elements.favoritesList.querySelectorAll('[data-favorite-id]')) {
+    const selected = button.dataset.favoriteId === active;
+    button.setAttribute('aria-pressed', String(selected));
+    button.parentElement.classList.toggle('active', selected);
+    button.disabled = state.favoritePending;
+  }
+  for (const button of elements.favoritesList.querySelectorAll('[data-edit-favorite]')) {
+    button.disabled = state.favoritePending;
+  }
+  elements.favoriteCurrent.textContent = active ? '★' : '☆';
+  elements.favoriteCurrent.classList.toggle('active', Boolean(active));
+  elements.favoriteCurrent.setAttribute('aria-label', active ? 'Modifica preferito della frequenza attuale' : 'Aggiungi frequenza ai preferiti');
+  elements.favoriteCurrent.title = elements.favoriteCurrent.getAttribute('aria-label');
+  elements.favoriteCurrent.disabled = state.favoritePending;
+  elements.favoriteAdd.disabled = state.favoritePending || state.mode !== 'live';
+}
+
+function openFavoriteDialog(id) {
+  const existing = preferences.favorites.find((favorite) => favorite.id === id);
+  // A favorite names the selected channel, even when it is off-center in the waterfall.
+  const config = normalizeLiveConfig({ ...captureLiveConfig(),
+    frequencyMhz: state.channelHz / 1e6, channelFrequencyMhz: state.channelHz / 1e6,
+  });
+  favoriteDraft = { id: existing?.id || crypto.randomUUID(), config: existing?.config || config, currentConfig: config };
+  elements.favoriteDialogTitle.textContent = existing ? 'Modifica preferito' : 'Salva nei preferiti';
+  elements.favoriteName.value = existing?.name || `${config.protocol === 'voice' ? config.demod.toUpperCase() : config.protocol.toUpperCase()} ${config.frequencyMhz.toFixed(3)}`;
+  elements.favoriteName.setCustomValidity('');
+  elements.favoriteGroupName.value = existing?.group || elements.favoritesGroup.value || 'Generali';
+  elements.favoriteUpdate.checked = false;
+  elements.favoriteUpdateRow.classList.toggle('hidden', !existing || state.mode !== 'live');
+  elements.favoriteDelete.classList.toggle('hidden', !existing);
+  updateFavoriteSummary();
+  elements.favoriteDialog.showModal();
+  elements.favoriteName.select();
+}
+
+function updateFavoriteSummary() {
+  const config = elements.favoriteUpdate.checked ? favoriteDraft.currentConfig : favoriteDraft.config;
+  elements.favoriteSummary.textContent = `${formatChannelFrequency(config.channelFrequencyMhz * 1e6)} · ${config.protocol.toUpperCase()}${config.demod ? ` ${config.demod.toUpperCase()} · filtro ${formatFilterWidth(config.filterWidth)}` : ''} · gain ${config.manualGain ? `${config.gainDb} dB` : 'auto'}`;
+}
+
+async function startConfiguredLive(config) {
+  const result = await api('/api/live/start', { method: 'POST', body: JSON.stringify(config) });
+  if (config.channelFrequencyMhz !== config.frequencyMhz) {
+    await api('/api/live/channel', {
+      method: 'POST', body: JSON.stringify({ frequencyMhz: config.channelFrequencyMhz }),
+    });
+  }
+  return result;
+}
+
+async function recallFavorite(id) {
+  const favorite = preferences.favorites.find((item) => item.id === id);
+  if (!favorite || state.favoritePending || state.protocolSwitchPending) return;
+  clearTimeout(frequencyRetuneTimer);
+  clearTimeout(channelWheelCommitTimer);
+  clearTimeout(gainUpdateTimer);
+  const current = captureLiveConfig();
+  rememberProfile();
+  const config = { ...favorite.config };
+  const live = state.processMode === 'live' && ['starting', 'receiving'].includes(state.processStatus);
+  const scanning = state.processMode === 'scan' && ['starting', 'scanning'].includes(state.processStatus);
+  const running = state.activeLiveConfig || current;
+  const retuneOnly = live && canRetuneFavorite(running, config);
+  const inSpan = retuneOnly && config.protocol === 'voice'
+    && Math.abs(config.channelFrequencyMhz - running.frequencyMhz) <= config.sampleRate / 2e6;
+  if (inSpan) config.frequencyMhz = running.frequencyMhz;
+  state.favoritePending = true;
+  elements.protocol.disabled = true;
+  applyLiveConfig(config, !retuneOnly);
+  setMode('live');
+  setBusy(true);
+  updateFavoriteSelection();
+  try {
+    if (inSpan) {
+      await api('/api/live/channel', { method: 'POST', body: JSON.stringify({ frequencyMhz: config.channelFrequencyMhz }) });
+    } else if (retuneOnly) {
+      await api('/api/live/tune', { method: 'POST', body: JSON.stringify({ frequencyMhz: config.frequencyMhz }) });
+      if (config.channelFrequencyMhz !== config.frequencyMhz) {
+        await api('/api/live/channel', { method: 'POST', body: JSON.stringify({ frequencyMhz: config.channelFrequencyMhz }) });
+      }
+    } else if (live || scanning) {
+      state.activeSessionId = null;
+      await startConfiguredLive(config);
+    }
+    syncFrequencyEditor(config.frequencyMhz * 1e6);
+    state.centerHz = config.frequencyMhz * 1e6;
+    state.channelHz = config.channelFrequencyMhz * 1e6;
+    positionLiveChannelMarker();
+    toast(`${favorite.name} · ${formatChannelFrequency(config.channelFrequencyMhz * 1e6)}`);
+  } catch (error) {
+    toast(`Richiamo del preferito non riuscito: ${error.message}`, 'error');
+  } finally {
+    state.favoritePending = false;
+    elements.protocol.disabled = false;
+    setBusy(['starting', 'receiving', 'scanning'].includes(state.processStatus));
+    rememberSettings();
+  }
+}
 
 function protocolSampleRate(protocol) {
   if (protocol === 'voice') {
@@ -222,6 +512,7 @@ function commitFrequencyFromEditor(frequencyHz, focusIndex) {
   focusFrequencyDigit(focusIndex);
   clearTimeout(frequencyRetuneTimer);
   frequencyRetuneTimer = setTimeout(() => { void retuneLive(normalizedHz); }, 90);
+  scheduleSettingsSave();
 }
 
 function replaceFrequencyDigit(index, value) {
@@ -593,6 +884,17 @@ function scheduleScanDraw() {
 }
 
 function protocolControlMarkup(protocol) {
+  if (protocol === 'tetra') {
+    return `<div class="section-title"><span>TETRA</span><small>25 kHz · 4 slot</small></div>
+      <label class="field"><span>Slot da ascoltare</span><select id="tetra-slot"><option value="0">Automatico · prima voce in chiaro</option><option value="1">Slot 1</option><option value="2">Slot 2</option><option value="3">Slot 3</option><option value="4">Slot 4</option></select></label>
+      <button id="tetra-audio-toggle" class="button button-ghost" type="button">${tetraAudio.enabled ? 'Silenzia audio' : 'Attiva audio in chiaro'}</button>
+      <div class="section-title"><span>Ricerca automatica</span><small>Voce in chiaro</small></div>
+      <label class="field"><span>Da (MHz)</span><input id="tetra-search-start" type="number" min="10" max="1766" step="0.025" value="390" /></label>
+      <label class="field"><span>A (MHz)</span><input id="tetra-search-end" type="number" min="10" max="1766" step="0.025" value="395" /></label>
+      <label class="field"><span>Ascolto per canale (secondi)</span><input id="tetra-search-dwell" type="number" min="3" max="30" step="1" value="8" /></label>
+      <button id="tetra-search-toggle" class="button button-primary" type="button">Cerca e ascolta voce in chiaro</button>
+      <p>Esamina fino a 20 MHz, ripete la ricerca e si ferma quando decodifica audio in chiaro. Cambiare frequenza manualmente interrompe la ricerca.</p>`;
+  }
   if (protocol === 'voice') {
     return `
       <div class="section-title"><span>Audio Voice</span><small>AM / FM</small></div>
@@ -612,7 +914,8 @@ function protocolControlMarkup(protocol) {
   if (protocol === 'ais') {
     return `
       <div class="section-title"><span>AIS marittimo</span><small>162 MHz</small></div>
-      <label class="field"><span>Canale</span><select id="ais-channel"><option value="both">A + B simultanei</option><option value="A">Solo A — 161.975</option><option value="B">Solo B — 162.025</option></select></label>`;
+      <label class="field"><span>Canale</span><select id="ais-channel"><option value="both">A + B simultanei</option><option value="A">Solo A — 161.975</option><option value="B">Solo B — 162.025</option></select></label>
+      <p>Con A + B lascia il centro a 162,000 MHz: i due canali sono decodificati automaticamente. I messaggi AIS appaiono come brevi impulsi a ±25 kHz dal centro.</p>`;
   }
   if (protocol === 'sonde') {
     return `<div class="section-title"><span>Radiosonda</span><small>RS41</small></div><div class="empty-state"><div><strong>Decoder automatico</strong><small>La frequenza dipende dalla sonda osservata, normalmente nella banda 400–406 MHz.</small></div></div>`;
@@ -625,7 +928,22 @@ function protocolControlMarkup(protocol) {
 
 function updateProtocolControls() {
   const protocol = elements.protocol.value;
+  controlsProtocol = protocol;
   elements.protocolControls.innerHTML = protocolControlMarkup(protocol);
+  if (protocol !== 'tetra') tetraAudio.clear();
+  $('#tetra-audio-toggle')?.addEventListener('click', async (event) => {
+    try {
+      const enabled = await tetraAudio.toggle();
+      event.target.textContent = enabled ? 'Silenzia audio' : 'Attiva audio in chiaro';
+    } catch (error) { toast(`Audio non disponibile: ${error.message}`, 'error'); }
+  });
+  $('#tetra-slot')?.addEventListener('change', async () => {
+    tetraAudio.clear();
+    scheduleSettingsSave();
+    await applyLiveProtocolSettings('tetra', state.centerHz);
+  });
+  $('#tetra-search-toggle')?.addEventListener('click', toggleTetraSearch);
+  updateTetraSearchControls();
   const sampleRate = $('#voice-sample-rate');
   sampleRate?.addEventListener('change', updateSpanLabel);
   const filterWidth = $('#voice-filter-width');
@@ -639,6 +957,13 @@ function updateProtocolControls() {
   squelch?.addEventListener('input', () => { $('#squelch-output').textContent = `${squelch.value.replace('-', '−')} dBFS`; });
   squelch?.addEventListener('change', updateRuntimeSquelch);
   $('#squelch-enabled')?.addEventListener('change', updateRuntimeSquelch);
+  $('#ais-channel')?.addEventListener('change', async (event) => {
+    const centerHz = { both: 162_000_000, A: 161_975_000, B: 162_025_000 }[event.target.value];
+    clearTimeout(frequencyRetuneTimer);
+    syncFrequencyEditor(centerHz);
+    resetLiveSpectrum('ais', centerHz);
+    await applyLiveProtocolSettings('ais', centerHz);
+  });
   renderDecoder();
   updateSpanLabel();
   updateFilterBand();
@@ -925,8 +1250,7 @@ function collectCommonConfig() {
   };
 }
 
-function collectLiveConfig(frequencyOverride) {
-  const protocol = elements.protocol.value;
+function collectLiveConfig(frequencyOverride, protocol = elements.protocol.value) {
   const config = {
     ...collectCommonConfig(),
     protocol,
@@ -943,6 +1267,11 @@ function collectLiveConfig(frequencyOverride) {
       squelchEnabled: $('#squelch-enabled').checked,
       squelchDbfs: Number($('#squelch-input').value),
     });
+  } else if (protocol === 'tetra') {
+    config.tetraSlot = Number($('#tetra-slot')?.value || 0);
+    config.tetraSearchStartMhz = Number($('#tetra-search-start')?.value || 390);
+    config.tetraSearchEndMhz = Number($('#tetra-search-end')?.value || 395);
+    config.tetraSearchDwell = Number($('#tetra-search-dwell')?.value || 8);
   } else if (protocol === 'adsb') {
     config.latitude = $('#adsb-latitude').value;
     config.longitude = $('#adsb-longitude').value;
@@ -1012,6 +1341,7 @@ function setMode(mode) {
   updateFilterBand();
   renderRecordingControls();
   renderDecoder();
+  scheduleSettingsSave();
 }
 
 function setBusy(busy) {
@@ -1023,11 +1353,11 @@ async function startCurrentMode() {
   try {
     setBusy(true);
     if (state.mode === 'live') {
-      const config = collectLiveConfig();
+      const config = captureLiveConfig();
       state.centerHz = config.frequencyMhz * 1e6;
-      state.channelHz = state.centerHz;
+      state.channelHz = config.channelFrequencyMhz * 1e6;
       positionLiveChannelMarker();
-      await api('/api/live/start', { method: 'POST', body: JSON.stringify(config) });
+      await startConfiguredLive(config);
       toast('Sessione Live avviata');
     } else {
       const config = collectScanConfig();
@@ -1080,6 +1410,7 @@ async function retuneLive(frequencyHz) {
   state.centerHz = normalizedHz;
   state.channelHz = normalizedHz;
   positionLiveChannelMarker();
+  scheduleSettingsSave();
   if (state.processMode !== 'live'
       || !['starting', 'receiving'].includes(state.processStatus)) {
     return;
@@ -1098,6 +1429,13 @@ async function retuneLive(frequencyHz) {
 }
 
 function positionLiveChannelMarker() {
+  const locked = aisDualChannelSelected();
+  elements.liveTuneHint.textContent = locked
+    ? 'AIS A+B automatici: 161,975 / 162,025 MHz'
+    : 'Clic/drag: seleziona · rotella: ±1 kHz · centro fisso';
+  elements.tuningMarker.title = locked
+    ? 'Centro della coppia AIS: i due canali sono decodificati automaticamente'
+    : 'Trascina per sintonizzare';
   const channelHz = Number.isFinite(state.channelHz)
     ? state.channelHz : state.centerHz;
   const ratio = state.sampleRate > 0
@@ -1111,9 +1449,15 @@ function positionLiveChannelMarker() {
   updateFilterBand();
 }
 
+function aisDualChannelSelected() {
+  return elements.protocol.value === 'ais' && $('#ais-channel')?.value === 'both';
+}
+
 async function selectLiveChannel(frequencyHz) {
+  if (aisDualChannelSelected()) return;
   state.channelHz = frequencyHz;
   positionLiveChannelMarker();
+  scheduleSettingsSave();
   if (state.mode === 'live' && elements.protocol.value === 'voice') {
     renderVoiceDecoder();
   }
@@ -1132,6 +1476,7 @@ async function selectLiveChannel(frequencyHz) {
 }
 
 function tuneLiveChannelWithWheel(event) {
+  if (aisDualChannelSelected()) return;
   if (state.mode !== 'live' || event.deltaY === 0) return;
   const spectrumRect = elements.spectrumCanvas.getBoundingClientRect();
   const waterfallRect = elements.waterfallCanvas.getBoundingClientRect();
@@ -1178,6 +1523,10 @@ function previewLiveTune(clientX) {
 
 function beginLiveTune(event) {
   if (event.button !== 0) return;
+  if (aisDualChannelSelected()) {
+    toast('AIS A+B: ricezione automatica a 161,975 e 162,025 MHz; lascia il centro a 162,000 MHz');
+    return;
+  }
   event.preventDefault();
   const sourceIsMarker = event.currentTarget === elements.tuningMarker;
   state.liveTune.dragging = true;
@@ -1308,6 +1657,73 @@ function renderScanPeaks() {
   elements.decoderContent.innerHTML = tableMarkup(['#', 'Frequenza', 'Potenza', 'Livello'], points);
 }
 
+function updateTetraSearchControls() {
+  const button = $('#tetra-search-toggle');
+  if (!button) return;
+  const running = Boolean(state.tetraSearch?.running);
+  button.textContent = running ? 'Ferma ricerca automatica' : 'Cerca e ascolta voce in chiaro';
+  button.disabled = state.tetraSearchPending;
+  for (const id of ['tetra-search-start', 'tetra-search-end', 'tetra-search-dwell', 'tetra-slot']) {
+    const input = document.getElementById(id);
+    if (input) input.disabled = running || state.tetraSearchPending;
+  }
+  if (running && $('#tetra-slot')) $('#tetra-slot').value = '0';
+}
+
+async function toggleTetraSearch() {
+  if (state.tetraSearchPending) return;
+  state.tetraSearchPending = true;
+  updateTetraSearchControls();
+  try {
+    if (state.tetraSearch?.running) {
+      await api('/api/tetra/search', { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
+    } else {
+      const startMhz = Number($('#tetra-search-start').value);
+      const endMhz = Number($('#tetra-search-end').value);
+      const dwellSeconds = Number($('#tetra-search-dwell').value);
+      if (!Number.isFinite(startMhz) || !Number.isFinite(endMhz) || endMhz <= startMhz
+          || startMhz < 10 || endMhz > 1766 || endMhz - startMhz > 20
+          || !Number.isInteger(dwellSeconds) || dwellSeconds < 3 || dwellSeconds > 30) {
+        throw new Error('Scegli un intervallo valido largo al massimo 20 MHz e da 3 a 30 secondi per canale');
+      }
+      if (!tetraAudio.enabled) await tetraAudio.toggle();
+      if ($('#tetra-audio-toggle')) $('#tetra-audio-toggle').textContent = 'Silenzia audio';
+      if (state.processMode !== 'live' || !['starting', 'receiving'].includes(state.processStatus)) {
+        await startConfiguredLive(captureLiveConfig());
+      }
+      await api('/api/tetra/search', { method: 'POST',
+        body: JSON.stringify({ action: 'start', startMhz, endMhz, dwellSeconds }) });
+      scheduleSettingsSave();
+    }
+  } catch (error) { toast(error.message, 'error'); }
+  finally { state.tetraSearchPending = false; updateTetraSearchControls(); }
+}
+
+function renderTetra() {
+  elements.decoderTitle.textContent = 'TETRA · cifratura e voce';
+  const data = state.tetra;
+  const slots = [1, 2, 3, 4].map((number) => {
+    const slot = data.slots?.find((item) => item.slot === number) || { slot: number };
+    return `<tr><td class="primary-cell">${number}</td><td>${escapeHtml(tetraSlotLabel(slot, data.synchronized))}</td><td>${escapeHtml(tetraEncryptionLabel(slot.encryption, data.synchronized))}</td></tr>`;
+  });
+  const network = data.synchronized ? `Rete ${data.mcc ?? '—'} / ${data.mnc ?? '—'} · colore ${data.color_code ?? '—'}` : 'In attesa di sincronizzazione e messaggi validi';
+  const grants = [...state.tetraGrants.values()].slice(-8).reverse().map((grant) =>
+    `<tr><td>${formatFrequency(grant.frequency_hz, 6)}</td><td>${grant.slot || '—'}</td><td>${grant.encryption > 0 || grant.e2ee === 1 ? 'Cifrata' : grant.encryption === 0 && grant.e2ee === 0 && grant.speech === 1 ? 'Voce in chiaro' : 'Da verificare'}</td></tr>`);
+  const search = state.tetraSearch;
+  const searchLabels = { sweeping: 'Ricerca segnali', checking: 'Verifica portante TETRA',
+    following: 'Seguo una chiamata annunciata in chiaro', found: 'Voce in chiaro trovata · sintonia mantenuta',
+    waiting: 'Passaggio completato · riprovo', stopped: 'Ricerca fermata', error: 'Errore nella ricerca' };
+  const resultLabels = { candidate: 'Da verificare', unconfirmed: 'TETRA non confermato',
+    tetra: 'TETRA · in attesa di voce', encrypted: 'TETRA · cifratura osservata', clear: 'Audio in chiaro decodificato' };
+  const results = (search?.results || []).map((row) => `<tr><td>${formatFrequency(row.frequencyHz, 6)}</td><td>${escapeHtml(resultLabels[row.status] || row.status)}</td></tr>`);
+  elements.decoderContent.innerHTML = `${search ? `<div class="tetra-summary" role="status"><strong>${escapeHtml(searchLabels[search.status] || search.status)}</strong><p>Passaggio ${search.pass} · ${search.checked}/${search.total} candidati verificati${search.frequencyHz ? ` · ${formatFrequency(search.frequencyHz, 6)}` : ''}</p>${search.message ? `<p>${escapeHtml(search.message)}</p>` : ''}</div>` : ''}
+    <div class="tetra-summary"><span class="signal-pill">${data.synchronized ? 'Sincronizzato' : 'Ricerca segnale'}</span><p>${escapeHtml(network)}</p><p>Audio: ${data.audio_frames || 0} frame decodificati. Un canale di controllo in chiaro non prova che le chiamate siano in chiaro.</p></div>
+    ${tableMarkup(['Slot', 'Stato attuale', 'Ultima cifratura radio osservata'], slots)}
+    <p class="tetra-hint">Lo stato sconosciuto resta silenzioso: potrebbe mancare l’inizio della chiamata o la segnalazione su un’altra portante.</p>
+    ${grants.length ? `<div class="tetra-summary"><strong>Assegnazioni verso altre portanti</strong><p>Durante la ricerca seguo le assegnazioni vocali in chiaro entro l’intervallo selezionato.</p></div>${tableMarkup(['Frequenza', 'Slot', 'Servizio annunciato'], grants)}` : ''}
+    ${results.length ? `<div class="tetra-summary"><strong>Risultati della ricerca</strong></div>${tableMarkup(['Frequenza', 'Ultima osservazione'], results)}` : ''}`;
+}
+
 function renderDecoder() {
   if (state.mode === 'scan') {
     renderScanPeaks();
@@ -1315,6 +1731,7 @@ function renderDecoder() {
   }
   const protocol = elements.protocol.value;
   if (protocol === 'voice') renderVoiceDecoder();
+  else if (protocol === 'tetra') renderTetra();
   else if (protocol === 'adsb') renderAdsb();
   else if (protocol === 'ais') renderAis();
   else if (protocol === 'sonde') renderSonde();
@@ -1323,6 +1740,26 @@ function renderDecoder() {
 
 function handleDecoder(payload) {
   const protocol = payload.protocol;
+  if (protocol === 'tetra') {
+    if ((payload.generation ?? 0) < state.tetra.generation) return;
+    if (payload.event === 'audio') {
+      tetraAudio.play(payload);
+      return;
+    }
+    if (payload.event === 'reset') {
+      tetraAudio.clear();
+      state.tetra = { synchronized: false, slots: [], generation: payload.generation };
+      state.tetraGrants.clear();
+    } else if (payload.event === 'status') {
+      state.tetra = payload;
+      if (!payload.synchronized) tetraAudio.clear();
+    } else if (payload.event === 'grant') {
+      state.tetraGrants.set(`${payload.frequency_hz}:${payload.slot}`, payload);
+      if (state.tetraGrants.size > 32) state.tetraGrants.delete(state.tetraGrants.keys().next().value);
+    }
+    if (elements.protocol.value === 'tetra') renderTetra();
+    return;
+  }
   const updatedAt = Date.now();
   if (protocol === 'adsb' && payload.icao) {
     state.adsb.set(payload.icao, { ...(state.adsb.get(payload.icao) || {}), ...payload, updatedAt });
@@ -1348,34 +1785,48 @@ function addLog(message, level = 'info') {
 }
 
 function handleState(message) {
+  if (message.sessionId !== state.activeSessionId || message.status === 'stopping') {
+    tetraAudio.clear();
+    state.tetra = { synchronized: false, slots: [], generation: 0 };
+    state.tetraGrants.clear();
+    state.tetraSearch = null;
+  }
+  const sessionChanged = message.sessionId && message.sessionId !== state.activeSessionId;
   state.processMode = message.mode;
   state.processStatus = message.status;
   state.activeSessionId = message.sessionId || null;
-  if (message.mode === 'live' && message.sessionId && message.protocol
+  state.activeLiveConfig = normalizeLiveConfig(message.liveConfig);
+  if (Object.hasOwn(message, 'tetraSearch')) state.tetraSearch = message.tetraSearch;
+  if (sessionChanged && state.activeLiveConfig && !state.favoritePending && !state.protocolSwitchPending) {
+    applyLiveConfig(state.activeLiveConfig);
+    setMode('live');
+  }
+  if (!state.favoritePending && message.mode === 'live' && message.sessionId && message.protocol
       && elements.protocol.value !== message.protocol) {
     elements.protocol.value = message.protocol;
     updateProtocolControls();
   }
   if (message.audioRecording) state.recordings.audio = { ...message.audioRecording };
   if (message.iqRecording) state.recordings.iq = { ...message.iqRecording };
-  if (typeof message.manualGain === 'boolean') {
+  const liveSettings = !state.favoritePending && message.mode === 'live' && message.sessionId;
+  if (liveSettings && typeof message.manualGain === 'boolean') {
     elements.gainAuto.checked = !message.manualGain;
     elements.gainInput.disabled = !message.manualGain;
   }
-  if (Number.isFinite(message.gainDb)) elements.gainInput.value = String(message.gainDb);
+  if (liveSettings && Number.isFinite(message.gainDb)) elements.gainInput.value = String(message.gainDb);
   if (Object.hasOwn(message, 'appliedGainDb')) {
     state.appliedGainDb = Number.isFinite(message.appliedGainDb)
       ? message.appliedGainDb : null;
   }
   renderGainOutput();
-  if (message.mode === 'live' && Number.isFinite(message.frequencyMhz)) {
+  if (liveSettings && Number.isFinite(message.frequencyMhz)) {
     state.centerHz = message.frequencyMhz * 1e6;
     state.channelHz = Number.isFinite(message.channelFrequencyMhz)
       ? message.channelFrequencyMhz * 1e6 : state.centerHz;
     syncFrequencyEditor(state.centerHz);
     positionLiveChannelMarker();
   }
-  if (message.protocol === 'voice' && Number.isFinite(message.filterWidth)) {
+  if (liveSettings && message.protocol === 'voice' && Number.isFinite(message.filterWidth)) {
     setVoiceFilterWidth(message.filterWidth);
     if ($('#voice-filter-type') && ['fir', 'iir'].includes(message.filterType)) {
       $('#voice-filter-type').value = message.filterType;
@@ -1402,6 +1853,8 @@ function handleState(message) {
           || message.status === 'stopped')) setBusy(false);
   if (message.progress !== undefined) updateScanProgress(message.progress);
   renderRecordingControls();
+  updateTetraSearchControls();
+  if (liveSettings) scheduleSettingsSave();
 }
 
 function handleSpectrum(message) {
@@ -1445,12 +1898,14 @@ function handleTuned(message) {
   state.channelHz = message.frequency_hz;
   syncFrequencyEditor(state.centerHz);
   positionLiveChannelMarker();
+  scheduleSettingsSave();
 }
 
 function handleChannelTuned(message) {
   if (!Number.isFinite(message.frequency_hz)) return;
   state.channelHz = message.frequency_hz;
   positionLiveChannelMarker();
+  scheduleSettingsSave();
   if (state.mode === 'live' && elements.protocol.value === 'voice') {
     renderVoiceDecoder();
   }
@@ -1479,6 +1934,11 @@ function connectEvents() {
       else if (message.type === 'gain_failed') toast(message.message || 'Modifica gain non riuscita', 'error');
       else if (message.type === 'scan_tile' && isCurrentSessionEvent(message)) handleScanTile(message);
       else if (message.type === 'decoder' && isCurrentSessionEvent(message)) handleDecoder(message.payload || {});
+      else if (message.type === 'tetra_search' && isCurrentSessionEvent(message)) {
+        state.tetraSearch = message.payload;
+        updateTetraSearchControls();
+        if (elements.protocol.value === 'tetra') renderTetra();
+      }
       else if (message.type === 'diagnostic') addLog(message.message, message.level);
       else if (message.type === 'process_exit' && !message.expected && message.code !== 0) addLog(`${message.kind} exited with code ${message.code ?? message.signal}`, 'error');
     } catch (error) {
@@ -1497,10 +1957,15 @@ async function refreshDevices() {
   try {
     const { devices } = await api('/api/devices');
     const current = elements.device.value;
+    const selected = devices.find((device) => device.serial === current || String(device.index) === current);
     elements.device.innerHTML = devices.length
       ? devices.map((device) => `<option value="${escapeHtml(device.serial || device.index)}">${escapeHtml(`[${device.index}] ${device.name}${device.serial ? ` · ${device.serial}` : ''}`)}</option>`).join('')
       : '<option value="0">Nessun dongle rilevato · indice 0</option>';
-    if ([...elements.device.options].some((option) => option.value === current)) elements.device.value = current;
+    const selectedValue = selected ? String(selected.serial || selected.index) : current;
+    if (![...elements.device.options].some((option) => option.value === selectedValue)) {
+      elements.device.add(new Option(`${current} · non collegato`, current));
+    }
+    elements.device.value = selectedValue;
   } catch (error) {
     toast(error.message, 'error');
   } finally {
@@ -1515,15 +1980,8 @@ elements.refreshDevices.addEventListener('click', refreshDevices);
 elements.copyChannelFrequency.addEventListener('click', copyChannelFrequencyHz);
 elements.audioRecordingButton.addEventListener('click', () => toggleRecording('audio'));
 elements.iqRecordingButton.addEventListener('click', () => toggleRecording('iq'));
-elements.protocol.addEventListener('change', async () => {
+async function applyLiveProtocolSettings(protocol, centerHz) {
   const generation = ++protocolSwitchGeneration;
-  const protocol = elements.protocol.value;
-  const centerHz = protocolDefaults[protocol] * 1e6;
-  syncFrequencyEditor(centerHz);
-  updateProtocolControls();
-  setMode('live');
-  resetLiveSpectrum(protocol, centerHz);
-
   const sessionIsLive = state.processMode === 'live'
     && ['starting', 'receiving'].includes(state.processStatus);
   if (!sessionIsLive) return;
@@ -1532,12 +1990,11 @@ elements.protocol.addEventListener('change', async () => {
   state.activeSessionId = null;
   state.protocolSwitchPending = true;
   elements.protocol.disabled = true;
+  const aisChannel = $('#ais-channel');
+  if (aisChannel) aisChannel.disabled = true;
   setBusy(true);
   try {
-    await api('/api/live/start', {
-      method: 'POST',
-      body: JSON.stringify(collectLiveConfig()),
-    });
+    await startConfiguredLive(captureLiveConfig());
     if (generation === protocolSwitchGeneration) {
       toast(`${protocol.toUpperCase()} attivo a ${(centerHz / 1e6).toFixed(3)} MHz`);
     }
@@ -1547,11 +2004,25 @@ elements.protocol.addEventListener('change', async () => {
     if (generation === protocolSwitchGeneration) {
       state.protocolSwitchPending = false;
       elements.protocol.disabled = false;
+      if (aisChannel) aisChannel.disabled = false;
       const active = ['starting', 'receiving'].includes(state.processStatus);
       setBusy(active);
       elements.stop.disabled = !active;
     }
   }
+}
+
+elements.protocol.addEventListener('change', async () => {
+  rememberProfile();
+  const protocol = elements.protocol.value;
+  const config = preferences.settings.profiles[protocol] || normalizeLiveConfig({
+    ...collectCommonConfig(), protocol, frequencyMhz: protocolDefaults[protocol],
+    fftSize: Number(elements.fftSize.value), fps: Number(elements.fpsInput.value),
+  });
+  applyLiveConfig(config);
+  setMode('live');
+  rememberSettings();
+  await applyLiveProtocolSettings(protocol, config.frequencyMhz * 1e6);
 });
 elements.frequencyDigits.addEventListener('pointerover', (event) => {
   const control = event.target.closest('.frequency-digit-control');
@@ -1670,10 +2141,72 @@ window.addEventListener('resize', () => {
   positionLiveChannelMarker();
 });
 
+elements.favoriteCurrent.addEventListener('click', () => openFavoriteDialog(matchingFavorite()?.id));
+elements.favoriteAdd.addEventListener('click', () => openFavoriteDialog());
+elements.favoritesSearch.addEventListener('input', renderFavorites);
+elements.favoritesGroup.addEventListener('change', renderFavorites);
+elements.favoritesList.addEventListener('click', (event) => {
+  const edit = event.target.closest('[data-edit-favorite]');
+  if (edit) openFavoriteDialog(edit.dataset.editFavorite);
+  const recall = event.target.closest('[data-favorite-id]');
+  if (recall) void recallFavorite(recall.dataset.favoriteId);
+});
+for (const id of ['favorite-close', 'favorite-cancel']) {
+  document.getElementById(id).addEventListener('click', () => elements.favoriteDialog.close());
+}
+elements.favoriteUpdate.addEventListener('change', updateFavoriteSummary);
+elements.favoriteName.addEventListener('input', () => elements.favoriteName.setCustomValidity(''));
+elements.favoriteForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const name = elements.favoriteName.value.trim();
+  if (!name) {
+    elements.favoriteName.setCustomValidity('Inserisci un nome per il preferito.');
+    elements.favoriteName.reportValidity();
+    return;
+  }
+  const favorite = {
+    id: favoriteDraft.id,
+    name,
+    group: elements.favoriteGroupName.value.trim() || 'Generali',
+    config: elements.favoriteUpdate.checked ? favoriteDraft.currentConfig : favoriteDraft.config,
+  };
+  const previous = preferences.favorites;
+  const index = previous.findIndex((item) => item.id === favorite.id);
+  preferences.favorites = [...previous];
+  if (index >= 0) preferences.favorites[index] = favorite;
+  else preferences.favorites.push(favorite);
+  if (!persistPreferences()) { preferences.favorites = previous; return; }
+  elements.favoriteDialog.close();
+  elements.favoritesGroup.value = '';
+  elements.favoritesSearch.value = '';
+  renderFavorites();
+  toast(`${name} salvato nei preferiti`);
+});
+elements.favoriteDelete.addEventListener('click', () => {
+  const previous = preferences.favorites;
+  preferences.favorites = previous.filter((item) => item.id !== favoriteDraft.id);
+  if (!persistPreferences()) { preferences.favorites = previous; return; }
+  elements.favoriteDialog.close();
+  renderFavorites();
+  toast('Preferito eliminato');
+});
+document.addEventListener('input', (event) => {
+  if (event.target.closest('.tune-bar, #receiver-controls')) scheduleSettingsSave();
+});
+document.addEventListener('change', (event) => {
+  if (event.target.closest('.tune-bar, #receiver-controls')) scheduleSettingsSave();
+});
+window.addEventListener('pagehide', rememberSettings);
+window.addEventListener('storage', (event) => {
+  if (event.key !== PREFERENCES_KEY && event.key !== null) return;
+  try { preferences.favorites = normalizePreferences(JSON.parse(event.newValue)).favorites; }
+  catch { return; }
+  renderFavorites();
+});
+
 buildFrequencyEditor();
-syncFrequencyEditor(state.centerHz);
-updateProtocolControls();
-setMode('live');
+restoreSettings();
+renderFavorites();
 drawSpectrum();
 drawScan();
 connectEvents();

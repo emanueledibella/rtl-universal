@@ -1,0 +1,324 @@
+- generic [active] [ref=f2e1]:
+  - generic [ref=f2e2]:
+    - banner [ref=f2e3]:
+      - generic [ref=f2e11]:
+        - strong [ref=f2e12]: RTL Universal
+        - text: Spectrum studio
+      - tablist "Modalità ricevitore" [ref=f2e13]:
+        - tab "Live" [selected] [ref=f2e14] [cursor=pointer]
+        - tab "Scan" [ref=f2e16] [cursor=pointer]
+      - generic [ref=f2e19]:
+        - generic [ref=f2e20]: Pronto
+        - text: Ricevitore fermo
+    - generic [ref=f2e22]:
+      - generic [ref=f2e23]:
+        - generic [ref=f2e24]:
+          - generic [ref=f2e25]: Protocollo
+          - combobox "Protocollo" [ref=f2e26]:
+            - option "Voice"
+            - option "TETRA digitale" [selected]
+            - option "ADS-B / Mode S"
+            - option "AIS marittimo"
+            - option "Radiosonda RS41"
+            - option "SSTV"
+        - generic [ref=f2e27]:
+          - generic [ref=f2e28]: Frequenza centrale
+          - group "Frequenza centrale, editor a cifre da gigahertz a hertz" [ref=f2e29]:
+            - generic [ref=f2e30]:
+              - generic [ref=f2e31]:
+                - generic [ref=f2e32]:
+                  - button "Aumenta gigahertz" [ref=f2e33] [cursor=pointer]: ▲
+                  - 'button "gigahertz: 0" [ref=f2e34] [cursor=pointer]': "0"
+                  - button "Diminuisci gigahertz" [ref=f2e35] [cursor=pointer]: ▼
+                - generic: GHz
+              - generic [aria-hidden] [ref=f2e36]: .
+              - generic [ref=f2e37]:
+                - generic [ref=f2e38]:
+                  - button "Aumenta centinaia di megahertz" [ref=f2e39] [cursor=pointer]: ▲
+                  - 'button "centinaia di megahertz: 3" [ref=f2e40] [cursor=pointer]': "3"
+                  - button "Diminuisci centinaia di megahertz" [ref=f2e41] [cursor=pointer]: ▼
+                - generic [ref=f2e42]:
+                  - button "Aumenta decine di megahertz" [ref=f2e43] [cursor=pointer]: ▲
+                  - 'button "decine di megahertz: 9" [ref=f2e44] [cursor=pointer]': "9"
+                  - button "Diminuisci decine di megahertz" [ref=f2e45] [cursor=pointer]: ▼
+                - generic [ref=f2e46]:
+                  - button "Aumenta megahertz" [ref=f2e47] [cursor=pointer]: ▲
+                  - 'button "megahertz: 3" [ref=f2e298] [cursor=pointer]': "3"
+                  - button "Diminuisci megahertz" [ref=f2e49] [cursor=pointer]: ▼
+                - generic: MHz
+              - generic [aria-hidden] [ref=f2e50]: .
+              - generic [ref=f2e51]:
+                - generic [ref=f2e52]:
+                  - button "Aumenta centinaia di kilohertz" [ref=f2e53] [cursor=pointer]: ▲
+                  - 'button "centinaia di kilohertz: 2" [ref=f2e299] [cursor=pointer]': "2"
+                  - button "Diminuisci centinaia di kilohertz" [ref=f2e55] [cursor=pointer]: ▼
+                - generic [ref=f2e56]:
+                  - button "Aumenta decine di kilohertz" [ref=f2e57] [cursor=pointer]: ▲
+                  - 'button "decine di kilohertz: 1" [ref=f2e300] [cursor=pointer]': "1"
+                  - button "Diminuisci decine di kilohertz" [ref=f2e59] [cursor=pointer]: ▼
+                - generic [ref=f2e60]:
+                  - button "Aumenta kilohertz" [ref=f2e61] [cursor=pointer]: ▲
+                  - 'button "kilohertz: 2" [ref=f2e62] [cursor=pointer]': "2"
+                  - button "Diminuisci kilohertz" [ref=f2e63] [cursor=pointer]: ▼
+                - generic: kHz
+              - generic [aria-hidden] [ref=f2e64]: .
+              - generic [ref=f2e65]:
+                - generic [ref=f2e66]:
+                  - button "Aumenta centinaia di hertz" [ref=f2e67] [cursor=pointer]: ▲
+                  - 'button "centinaia di hertz: 5" [ref=f2e301] [cursor=pointer]': "5"
+                  - button "Diminuisci centinaia di hertz" [ref=f2e69] [cursor=pointer]: ▼
+                - generic [ref=f2e70]:
+                  - button "Aumenta decine di hertz" [ref=f2e71] [cursor=pointer]: ▲
+                  - 'button "decine di hertz: 0" [ref=f2e72] [cursor=pointer]': "0"
+                  - button "Diminuisci decine di hertz" [ref=f2e73] [cursor=pointer]: ▼
+                - generic [ref=f2e74]:
+                  - button "Aumenta hertz" [ref=f2e75] [cursor=pointer]: ▲
+                  - 'button "hertz: 0" [ref=f2e76] [cursor=pointer]': "0"
+                  - button "Diminuisci hertz" [ref=f2e77] [cursor=pointer]: ▼
+                - generic: Hz
+        - generic [ref=f2e78]:
+          - generic [ref=f2e79]: Frequenza sintonizzata
+          - generic [ref=f2e80]:
+            - status "Frequenza effettiva del canale selezionato" [ref=f2e81]: 393.212500 MHz
+            - button "Copia frequenza sintonizzata in hertz" [ref=f2e82] [cursor=pointer]:
+              - generic [ref=f2e86]: Hz
+            - button "Aggiungi frequenza ai preferiti" [ref=f2e87] [cursor=pointer]: ☆
+        - generic [ref=f2e88]:
+          - generic [ref=f2e89]: Span istantaneo
+          - strong [ref=f2e90]: 2.400 MHz
+      - generic [ref=f2e91]:
+        - button "Stop" [disabled] [ref=f2e92]
+        - button "Avvia Live" [ref=f2e94] [cursor=pointer]
+    - region "Preferiti" [ref=f2e96]:
+      - generic [ref=f2e97]:
+        - generic [ref=f2e98]:
+          - generic [aria-hidden] [ref=f2e99]: ★
+          - heading "Preferiti" [level=2] [ref=f2e100]
+          - generic [ref=f2e101]: "0"
+        - generic [ref=f2e102]:
+          - generic [ref=f2e103]:
+            - generic [ref=f2e104]: Cerca preferiti
+            - searchbox "Cerca preferiti" [ref=f2e105]
+          - generic [ref=f2e106]:
+            - generic [ref=f2e107]: Filtra per lista
+            - combobox "Filtra per lista" [ref=f2e108]:
+              - option "Tutte le liste" [selected]
+          - button "+ Salva frequenza" [ref=f2e109] [cursor=pointer]
+      - paragraph [ref=f2e110]: Salva il canale sintonizzato con la stellina. Un clic su un preferito richiama frequenza e impostazioni.
+    - main [ref=f2e111]:
+      - generic [ref=f2e112]:
+        - article [ref=f2e113]:
+          - generic [ref=f2e115]:
+            - generic [ref=f2e116]:
+              - generic [ref=f2e117]: Picco
+              - strong [ref=f2e118]: "-16.4 dBFS"
+            - generic [ref=f2e119]:
+              - generic [ref=f2e120]: Refresh
+              - strong [ref=f2e121]: 31 FPS
+            - generic [ref=f2e122]:
+              - generic [ref=f2e123]: FFT
+              - strong [ref=f2e124]: "2048"
+          - generic [ref=f2e125]:
+            - generic [ref=f2e126]:
+              - generic [ref=f2e127]: Spettro
+              - generic [ref=f2e128]: "Clic/drag: seleziona · rotella: ±1 kHz · centro fisso"
+            - generic "Spettro radio live" [ref=f2e129]
+            - generic [ref=f2e130]:
+              - generic [ref=f2e131]: Waterfall
+              - generic [ref=f2e132]:
+                - generic [ref=f2e133]: −120
+                - generic [ref=f2e135]: 0 dBFS
+            - generic "Waterfall radio live" [ref=f2e136]
+            - generic "Trascina per sintonizzare" [ref=f2e137]:
+              - status [ref=f2e139]: 393.2125 MHz
+        - article [ref=f2e140]:
+          - generic [ref=f2e141]:
+            - generic [ref=f2e142]:
+              - generic [ref=f2e143]: Decoder
+              - heading "TETRA · cifratura e voce" [level=2] [ref=f2e144]
+            - generic [ref=f2e145]:
+              - button "Dati live" [ref=f2e146] [cursor=pointer]
+              - button "Diagnostica 59" [ref=f2e302] [cursor=pointer]:
+                - text: Diagnostica
+                - generic [ref=f2e148]: "59"
+          - generic [ref=f2e149]:
+            - status [ref=f2e303]:
+              - strong [ref=f2e304]: Passaggio completato · riprovo
+              - paragraph [ref=f2e305]: Passaggio 1 · 13/13 candidati verificati · 393.212500 MHz
+              - paragraph [ref=f2e306]: Nessuna voce in chiaro decodificata in questo passaggio; riprovo
+            - generic [ref=f2e307]:
+              - generic [ref=f2e308]: Ricerca segnale
+              - paragraph [ref=f2e309]: In attesa di sincronizzazione e messaggi validi
+              - paragraph [ref=f2e310]: "Audio: 0 frame decodificati. Un canale di controllo in chiaro non prova che le chiamate siano in chiaro."
+            - table [ref=f2e311]:
+              - rowgroup [ref=f2e312]:
+                - row [ref=f2e313]:
+                  - columnheader "Slot" [ref=f2e314]
+                  - columnheader "Stato attuale" [ref=f2e315]
+                  - columnheader "Ultima cifratura radio osservata" [ref=f2e316]
+              - rowgroup [ref=f2e317]:
+                - row [ref=f2e318]:
+                  - cell "1" [ref=f2e319]
+                  - cell "Sconosciuto" [ref=f2e320]
+                  - cell "Sconosciuta" [ref=f2e321]
+                - row [ref=f2e322]:
+                  - cell "2" [ref=f2e323]
+                  - cell "Sconosciuto" [ref=f2e324]
+                  - cell "Sconosciuta" [ref=f2e325]
+                - row [ref=f2e326]:
+                  - cell "3" [ref=f2e327]
+                  - cell "Sconosciuto" [ref=f2e328]
+                  - cell "Sconosciuta" [ref=f2e329]
+                - row [ref=f2e330]:
+                  - cell "4" [ref=f2e331]
+                  - cell "Sconosciuto" [ref=f2e332]
+                  - cell "Sconosciuta" [ref=f2e333]
+            - paragraph [ref=f2e334]: "Lo stato sconosciuto resta silenzioso: potrebbe mancare l’inizio della chiamata o la segnalazione su un’altra portante."
+            - strong [ref=f2e336]: Risultati della ricerca
+            - table [ref=f2e337]:
+              - rowgroup [ref=f2e338]:
+                - row [ref=f2e339]:
+                  - columnheader "Frequenza" [ref=f2e340]
+                  - columnheader "Ultima osservazione" [ref=f2e341]
+              - rowgroup [ref=f2e342]:
+                - row [ref=f2e343]:
+                  - cell "392.475000 MHz" [ref=f2e344]
+                  - cell "TETRA · cifratura osservata" [ref=f2e345]
+                - row [ref=f2e346]:
+                  - cell "392.325000 MHz" [ref=f2e347]
+                  - cell "TETRA · cifratura osservata" [ref=f2e348]
+                - row [ref=f2e349]:
+                  - cell "391.850000 MHz" [ref=f2e350]
+                  - cell "TETRA · in attesa di voce" [ref=f2e351]
+                - row [ref=f2e352]:
+                  - cell "390.850000 MHz" [ref=f2e353]
+                  - cell "TETRA · in attesa di voce" [ref=f2e354]
+                - row [ref=f2e355]:
+                  - cell "392.025000 MHz" [ref=f2e356]
+                  - cell "TETRA · cifratura osservata" [ref=f2e357]
+                - row [ref=f2e358]:
+                  - cell "393.250000 MHz" [ref=f2e359]
+                  - cell "TETRA · cifratura osservata" [ref=f2e360]
+                - row [ref=f2e361]:
+                  - cell "391.000000 MHz" [ref=f2e362]
+                  - cell "TETRA non confermato" [ref=f2e363]
+                - row [ref=f2e364]:
+                  - cell "390.900000 MHz" [ref=f2e365]
+                  - cell "TETRA · cifratura osservata" [ref=f2e366]
+                - row [ref=f2e367]:
+                  - cell "393.400000 MHz" [ref=f2e368]
+                  - cell "TETRA non confermato" [ref=f2e369]
+                - row [ref=f2e370]:
+                  - cell "391.050000 MHz" [ref=f2e371]
+                  - cell "TETRA · cifratura osservata" [ref=f2e372]
+                - row [ref=f2e373]:
+                  - cell "392.725000 MHz" [ref=f2e374]
+                  - cell "TETRA · in attesa di voce" [ref=f2e375]
+                - row [ref=f2e376]:
+                  - cell "390.175000 MHz" [ref=f2e377]
+                  - cell "TETRA · cifratura osservata" [ref=f2e378]
+                - row [ref=f2e379]:
+                  - cell "393.212500 MHz" [ref=f2e380]
+                  - cell "TETRA non confermato" [ref=f2e381]
+      - complementary [ref=f2e181]:
+        - generic [ref=f2e182]:
+          - generic [ref=f2e183]:
+            - generic [ref=f2e184]: Ricevitore
+            - heading "Controlli" [level=2] [ref=f2e185]
+          - button "Aggiorna dispositivi" [ref=f2e186] [cursor=pointer]: ↻
+        - generic [ref=f2e187]:
+          - generic [ref=f2e188]:
+            - generic [ref=f2e189]: Dispositivo RTL-SDR
+            - combobox "Dispositivo RTL-SDR" [ref=f2e190]:
+              - option "[0] Generic RTL2832U OEM · 00000001" [selected]
+          - generic [ref=f2e191] [cursor=pointer]:
+            - generic [ref=f2e192]:
+              - generic [ref=f2e193]: Controllo automatico gain
+              - text: Lascia al tuner la regolazione RF
+            - checkbox "Controllo automatico gain Lascia al tuner la regolazione RF" [checked]
+          - generic [ref=f2e195]:
+            - generic [ref=f2e196]:
+              - generic [ref=f2e197]: Gain manuale
+              - status "Gain manuale 20" [ref=f2e198]: Auto
+            - slider [disabled] [ref=f2e199]: "20"
+          - generic [ref=f2e200]:
+            - generic [ref=f2e201]: Correzione frequenza
+            - generic [ref=f2e202]:
+              - spinbutton "Correzione frequenza PPM" [ref=f2e203]: "0"
+              - generic [ref=f2e204]: PPM
+          - generic [ref=f2e205]:
+            - generic [ref=f2e206]: Banda analogica tuner
+            - combobox "Banda analogica tuner" [ref=f2e207]:
+              - option "Automatica" [selected]
+              - option "200 kHz"
+              - option "1 MHz"
+              - option "2.4 MHz"
+        - generic [ref=f2e209]:
+          - generic [ref=f2e210]:
+            - generic [ref=f2e211]: TETRA
+            - generic [ref=f2e212]: 25 kHz · 4 slot
+          - generic [ref=f2e213]:
+            - generic [ref=f2e214]: Slot da ascoltare
+            - combobox "Slot da ascoltare" [ref=f2e215]:
+              - option "Automatico · prima voce in chiaro" [selected]
+              - option "Slot 1"
+              - option "Slot 2"
+              - option "Slot 3"
+              - option "Slot 4"
+          - button "Attiva audio in chiaro" [ref=f2e216] [cursor=pointer]
+          - generic [ref=f2e217]:
+            - generic [ref=f2e218]: Ricerca automatica
+            - generic [ref=f2e219]: Voce in chiaro
+          - generic [ref=f2e220]:
+            - generic [ref=f2e221]: Da (MHz)
+            - spinbutton "Da (MHz)" [ref=f2e222]: "390"
+          - generic [ref=f2e223]:
+            - generic [ref=f2e224]: A (MHz)
+            - spinbutton "A (MHz)" [ref=f2e225]: "395"
+          - generic [ref=f2e226]:
+            - generic [ref=f2e227]: Ascolto per canale (secondi)
+            - spinbutton "Ascolto per canale (secondi)" [ref=f2e228]: "3"
+          - button "Cerca e ascolta voce in chiaro" [ref=f2e382] [cursor=pointer]
+          - paragraph [ref=f2e230]: Esamina fino a 20 MHz, ripete la ricerca e si ferma quando decodifica audio in chiaro. Cambiare frequenza manualmente interrompe la ricerca.
+        - generic [ref=f2e232]:
+          - generic [ref=f2e233]:
+            - generic [ref=f2e234]: Registrazione
+            - generic [ref=f2e235]: Avvio a caldo
+          - generic [ref=f2e236]:
+            - generic [ref=f2e237]:
+              - generic [ref=f2e238]:
+                - generic [ref=f2e239]: Segnale I/Q raw
+                - generic [ref=f2e240]: Prima di filtro e demodulazione
+              - status [ref=f2e241]: Fermo
+            - generic [ref=f2e242]:
+              - generic [ref=f2e243]: Formato I/Q
+              - combobox "Formato I/Q" [ref=f2e244]:
+                - option "CU8 — nativo RTL-SDR" [selected]
+                - option "CS16 LE — compatibilità SDR"
+                - option "CF32 LE — elaborazione DSP"
+                - option "WAV I/Q PCM16 stereo"
+                - option "SigMF CU8 + metadati"
+            - generic [ref=f2e245]:
+              - generic [ref=f2e246]: Percorso file
+              - textbox "Percorso file" [ref=f2e247]:
+                - /placeholder: Automatico in registrazioni/
+            - button "Registra I/Q" [disabled] [ref=f2e248]
+            - group [ref=f2e251]:
+              - generic "Quale formato raw scegliere?" [ref=f2e252] [cursor=pointer]
+        - generic [ref=f2e254]:
+          - generic [ref=f2e255]:
+            - generic [ref=f2e256]: Visualizzazione
+            - generic [ref=f2e257]: FFT locale
+          - generic [ref=f2e258]:
+            - generic [ref=f2e259]: Risoluzione FFT
+            - combobox "Risoluzione FFT" [ref=f2e260]:
+              - option "512 bin"
+              - option "1024 bin"
+              - option "2048 bin" [selected]
+              - option "4096 bin"
+          - generic [ref=f2e261]:
+            - generic [ref=f2e262]:
+              - generic [ref=f2e263]: Refresh
+              - status "Refresh 30" [ref=f2e264]: 30 FPS
+            - slider [ref=f2e265]: "30"
+  - status

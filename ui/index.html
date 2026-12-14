@@ -46,6 +46,7 @@
             <span>Protocollo</span>
             <select id="protocol-select">
               <option value="voice">Voice</option>
+              <option value="tetra">TETRA digitale</option>
               <option value="adsb">ADS-B / Mode S</option>
               <option value="ais">AIS marittimo</option>
               <option value="sonde">Radiosonda RS41</option>
@@ -70,6 +71,7 @@
                 </svg>
                 <span>Hz</span>
               </button>
+              <button id="favorite-current" class="copy-frequency-button favorite-star" type="button" aria-label="Aggiungi frequenza ai preferiti" title="Aggiungi frequenza ai preferiti">☆</button>
             </div>
           </div>
           <div class="span-readout">
@@ -111,6 +113,19 @@
         </div>
       </section>
 
+      <section class="favorites-panel glass-panel" aria-labelledby="favorites-title">
+        <div class="favorites-heading">
+          <div class="favorites-title"><span aria-hidden="true">★</span><h2 id="favorites-title">Preferiti</h2><small id="favorites-count">0</small></div>
+          <div class="favorites-tools">
+            <label class="favorites-search"><span class="sr-only">Cerca preferiti</span><input id="favorites-search" type="search" placeholder="Cerca nome o frequenza" /></label>
+            <label><span class="sr-only">Filtra per lista</span><select id="favorites-group" aria-label="Filtra per lista"><option value="">Tutte le liste</option></select></label>
+            <button id="favorite-add" class="button button-ghost" type="button">+ Salva frequenza</button>
+          </div>
+        </div>
+        <div id="favorites-list" class="favorites-list"></div>
+        <p id="favorites-hint" class="favorites-hint">Salva il canale sintonizzato con la stellina. Un clic su un preferito richiama frequenza e impostazioni.</p>
+      </section>
+
       <main class="workspace">
         <section class="visual-column">
           <article class="visual-card glass-panel">
@@ -123,7 +138,7 @@
             </div>
 
             <div id="live-visual" class="canvas-stack">
-              <div class="canvas-label"><span>Spettro</span><span>Clic/drag: seleziona · rotella: ±1 kHz · centro fisso</span></div>
+              <div class="canvas-label"><span>Spettro</span><span id="live-tune-hint">Clic/drag: seleziona · rotella: ±1 kHz · centro fisso</span></div>
               <canvas id="spectrum-canvas" aria-label="Spettro radio live"></canvas>
               <div id="filter-passband" class="filter-passband hidden" aria-label="Larghezza del filtro Voice">
                 <button id="filter-handle-left" class="filter-handle filter-handle-left" type="button" aria-label="Ridimensiona il filtro dal lato sinistro"></button>
@@ -288,6 +303,17 @@
       </main>
     </div>
 
+    <dialog id="favorite-dialog" class="favorite-dialog" aria-labelledby="favorite-dialog-title" aria-describedby="favorite-summary">
+      <form id="favorite-form">
+        <div class="favorite-dialog-heading"><h2 id="favorite-dialog-title">Salva nei preferiti</h2><button id="favorite-close" class="icon-button" type="button" aria-label="Chiudi preferito">×</button></div>
+        <p id="favorite-summary" class="favorite-summary"></p>
+        <label class="field"><span>Nome</span><input id="favorite-name" type="text" maxlength="80" required autofocus /></label>
+        <label class="field"><span>Lista</span><input id="favorite-group-name" type="text" maxlength="80" list="favorite-groups" placeholder="Generali" /><datalist id="favorite-groups"></datalist></label>
+        <p class="favorite-dialog-help">Salva anche protocollo, filtro, gain e squelch. Clicca sul preferito per richiamarli.</p>
+        <label id="favorite-update-settings-row" class="favorite-update-settings hidden"><input id="favorite-update-settings" type="checkbox" />Sostituisci frequenza e impostazioni con quelle attuali</label>
+        <div class="favorite-dialog-actions"><button id="favorite-delete" class="button button-danger hidden" type="button">Elimina</button><button id="favorite-cancel" class="button button-ghost" type="button">Annulla</button><button class="button button-primary" type="submit">Salva preferito</button></div>
+      </form>
+    </dialog>
     <div id="toast" class="toast" role="status"></div>
     <script type="module" src="/app.js"></script>
   </body>

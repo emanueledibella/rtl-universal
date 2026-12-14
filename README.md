@@ -118,6 +118,32 @@ stato aperto/chiuso. Come punto di partenza è consigliata una soglia di
 `-30 dBFS`; va poi regolata rispetto al rumore realmente indicato (una soglia
 più negativa apre più facilmente lo squelch).
 
+### Preferiti e impostazioni salvate
+
+La stellina accanto alla frequenza sintonizzata e **+ Salva frequenza**
+aggiungono il canale ai preferiti. Si possono scegliere nome e lista, poi
+richiamare il preferito con un clic dalla barra sopra lo spettro. Il richiamo
+applica anche protocollo, demodulazione, filtro, gain, squelch, PPM e gli altri
+parametri di ricezione salvati. In Voice viene memorizzato il canale selezionato
+nel waterfall, anche quando è diverso dalla frequenza centrale.
+
+Durante il Live, i preferiti con impostazioni compatibili vengono sintonizzati
+senza riavviare il ricevitore; se il canale Voice è nello span attuale, il centro
+resta fermo. Cambiare protocollo o parametri che richiedono un riavvio sostituisce
+la sessione Live, terminando le eventuali registrazioni in corso. A ricevitore
+fermo il preferito prepara i controlli: premere **Avvia Live** per ascoltare.
+
+La ricerca filtra per nome, frequenza, protocollo e lista. La matita permette
+di rinominare, cambiare lista, sostituire le impostazioni con quelle attuali
+o eliminare una voce. La GUI ricorda anche le ultime impostazioni, quelle
+specifiche di ogni protocollo e i parametri Scan, senza avviare automaticamente
+la ricezione alla riapertura.
+
+Preferiti e impostazioni sono salvati localmente nel browser per l'indirizzo
+del controller. Usare lo stesso browser e la stessa porta per ritrovarli;
+cancellare i dati del sito li elimina. I controlli JavaScript e i test della
+persistenza si eseguono con `npm run check` e `npm test`.
+
 ### Registrazione audio e I/Q
 
 Il pannello **Registrazione** può avviare e fermare i file durante una sessione
@@ -283,6 +309,20 @@ disabilitate.
 
 Per AIS sono accettati anche gli alias `ship`, `ships`, `navi` e `maritime`;
 per ADS-B sono accettati `ads-b` e `adb-s`.
+
+### AIS: segnali visibili ma nessuna nave
+
+Nella GUI selezionare **A + B simultanei** e lasciare il centro a
+**162,000 MHz**: i decoder ascoltano automaticamente 161,975 e 162,025 MHz,
+cioè a −25 e +25 kHz dal centro. In questa modalità clic e rotella sul
+waterfall non spostano i decoder. Selezionando **Solo A** o **Solo B**, la
+GUI imposta la relativa frequenza e riavvia l'eventuale sessione Live.
+
+Un picco fisso esattamente al centro non dimostra la presenza di AIS:
+può essere un artefatto del ricevitore. Cercare brevi impulsi sui due canali.
+Per distinguere problemi radio e decodifica, acquisire uno o due minuti di
+I/Q in CU8 e conservare anche PPM, gain, frequenza e log diagnostico. Il
+test sintetico AIS verifica il software ma non la ricezione dell'antenna.
 
 ## NMEA AIS
 
@@ -501,6 +541,110 @@ statistiche. La correzione Reed–Solomon RS41, invece, può riparare fino a 12
 simboli errati per codeword prima del controllo CRC.
 
 ## Protocolli implementati
+
+### TETRA: cifratura e audio in chiaro
+
+La GUI Live include **TETRA digitale**. Il ricevitore mantiene spettro e waterfall
+a 2,4 MS/s e invia una copia CU8 al processo separato `rtl-tetra`, che filtra
+la portante selezionata, demodula π/4-DQPSK e decodifica PHY/MAC e voce ACELP.
+Una sola applicazione apre il dongle.
+
+Installazione del decoder opzionale su macOS:
+
+```sh
+brew install cmake volk
+make
+make tetra
+npm start
+```
+
+Servono Python 3, curl, patch e un compilatore C/C++. Su Debian/Ubuntu
+le dipendenze aggiuntive sono `cmake libvolk-dev build-essential python3 curl patch`.
+I sorgenti GPL/AGPL del decoder e gli header DSP SDR++ sono inclusi in
+[`third_party/`](third_party/README.md), con licenze, revisioni originali e manifest
+SHA-256. Sono file ordinari del repository: un clone normale li contiene già,
+senza submodule, installazioni di SDR++ o download da GitHub.
+
+`make tetra` scarica soltanto il codec di riferimento dal sito ufficiale ETSI,
+verifica lo SHA-256 e lo compila insieme ai sorgenti inclusi. Lo ZIP viene
+conservato in `.deps/tetra/etsi-codec.zip`, i sorgenti estratti in
+`.deps/tetra/codec/` e il binario in `build/tetra/rtl-tetra`. `.deps/` e `build/`
+sono escluse da Git. Le installazioni successive riusano lo ZIP e il codec
+verificati senza riscaricarli. Non vengono installati pacchetti di sistema
+automaticamente. `RTL_TETRA_BIN` può indicare un altro binario compatibile.
+
+Per non dipendere dalla futura disponibilità del sito ETSI, conserva una copia
+di backup privata dello ZIP originale. Con i prerequisiti di sistema già
+installati, il decoder si può reinstallare senza Internet usando quella copia:
+
+```sh
+python3 scripts/setup_tetra.py --codec-archive /percorso/en_30039502v010301p0.zip
+# Oppure, con lo stesso comando make:
+RTL_TETRA_CODEC_ARCHIVE=/percorso/en_30039502v010301p0.zip make tetra
+```
+
+Il checksum richiesto è
+`1fe18c4773c8ccb52ef23ca5b4a0b0841b38d54ddd5d9c7d86eb8b060f132f39`.
+Un archivio corrotto o diverso viene rifiutato prima dell’estrazione. Durante
+la ricezione non occorre accedere a GitHub o ETSI.
+
+Se il server era già aperto, riavviarlo e ricaricare la pagina. Selezionare
+**TETRA digitale**, centrare con precisione il canale (per esempio 391,850 MHz),
+avviare Live e premere **Attiva audio in chiaro**. L’audio viene riprodotto
+dal browser, a 8 kHz, senza de-enfasi FM. È possibile scegliere uno dei quattro
+slot oppure la selezione automatica della prima voce in chiaro.
+
+Il pannello distingue sincronizzazione, attività e ultima modalità di
+cifratura radio osservata per slot. La modalità 0 indica assenza di cifratura
+radio; 1–3 indicano cifratura e **non identificano l’algoritmo TEA**. La voce
+viene riprodotta solo con segnalazione valida di servizio voce, cifratura
+radio assente ed E2EE assente. Una portante di controllo in chiaro o la
+capacità di cifratura annunciata dalla cella non classificano tutte le chiamate.
+Informazioni assenti restano sconosciute; nessuna chiave viene caricata.
+Una sintonia manuale o la perdita di sincronizzazione scartano il contesto precedente.
+
+Per la ricerca automatica, impostare **Da/A (MHz)** e il tempo di ascolto
+per canale, quindi premere **Cerca e ascolta voce in chiaro**. Il pulsante
+avvia anche Live e abilita l’audio nel browser, se necessario. L’intervallo
+predefinito è 390–395 MHz, modificabile fino a una larghezza di 20 MHz;
+il tempo per canale va da 3 a 30 secondi (predefinito: 8).
+
+La ricerca misura prima lo spettro, poi verifica con il decoder le portanti
+candidate. Mostra separatamente segnali non confermati, TETRA riconosciuto
+e cifratura osservata. Si ferma e mantiene la sintonia **solo quando il decoder
+produce audio in chiaro**: una colonna alta o un canale di controllo in chiaro
+non bastano. Durante la verifica può seguire un’assegnazione esplicita di voce
+in chiaro a un’altra frequenza nell’intervallo, trasferendone il contesto
+valido al decoder. Le assegnazioni scadute o con cifratura sconosciuta vengono
+scartate. Se non trova voce, ripete la ricerca; un canale cifrato viene
+ricontrollato nei passaggi successivi perché lo stato riguarda la chiamata
+osservata. **Ferma ricerca automatica** lascia Live in ascolto; una sintonia
+manuale interrompe la scansione.
+
+Il dongle segue **una portante alla volta**: la scansione sequenziale può
+perdere chiamate brevi o attività su altre portanti mentre ne verifica una.
+Sintonizzandosi dopo l’inizio di una chiamata, o su una portante che non riceve
+la relativa segnalazione, l’audio può restare silenzioso anche se la voce è
+in chiaro. La ricerca non garantisce quindi di trovare tutte le chiamate.
+La registrazione I/Q conserva lo span originale per analisi offline.
+
+Esempio offline con una registrazione CU8 a 2,4 MS/s, centro 391,862 MHz e
+canale 391,850 MHz (stdout è NDJSON, incluso PCM s16le codificato Base64):
+
+```sh
+build/tetra/rtl-tetra --carrier 391850000 --offset -12000 < registrazione.cu8
+npm test
+ctest --test-dir build/tetra --output-on-failure
+```
+
+Il bridge in `tetra/` è AGPL-3.0-or-later; i componenti GPL/AGPL inclusi sono
+documentati in [`third_party/README.md`](third_party/README.md). Il codec ETSI
+rimane un download separato, non incluso nel repository né coperto dalle
+licenze dei componenti GPL/AGPL. Le modifiche locali al decoder impongono
+la verifica E2EE prima del codec, consentono voce sulla portante principale
+nelle celle a portante singola e segnalano solo sincronizzazioni con CRC valido.
+
+### Altri decoder
 
 - ADS-B/Mode S: preambolo e PPM a 2 MS/s, frame corti/lunghi, CRC Mode S,
   DF0/4/5/11/16/17/18/19/20/21/24, address/data parity, Comm-B e BDS

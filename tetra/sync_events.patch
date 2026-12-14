@@ -1,0 +1,21 @@
+--- a/src/tetra_common.h
++++ b/src/tetra_common.h
+@@ -303,6 +303,6 @@
+ };
+ 
+-enum tetra_ev_kind { TETRA_EV_SYSINFO, TETRA_EV_RESOURCE, TETRA_EV_SLOT, TETRA_EV_VOICE };
++enum tetra_ev_kind { TETRA_EV_SYSINFO, TETRA_EV_RESOURCE, TETRA_EV_SLOT, TETRA_EV_VOICE, TETRA_EV_SYNC };
+ struct tetra_mac_event {
+ 	enum tetra_ev_kind kind;
+ 	uint8_t tn;		/* 1..4 slot of the PDU/burst; SYSINFO: tdma tn */
+--- a/src/lower_mac/tetra_lower_mac.c
++++ b/src/lower_mac/tetra_lower_mac.c
+@@ -261,4 +261,8 @@
+ 			tms->cell_mnc = bits_to_uint(type2+41, 14);
+ 			tms->scramb_init = tetra_scramb_get_init(tms->cell_mcc, tms->cell_mnc, tms->cell_cc);
++			if (tms->event_cb) {
++				struct tetra_mac_event ev = { .kind = TETRA_EV_SYNC };
++				tms->event_cb(tms->event_ctx, &ev);
++			}
+ 		}
+ 		tup->lchan = TETRA_LC_BSCH;

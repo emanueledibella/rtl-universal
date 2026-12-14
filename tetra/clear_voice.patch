@@ -1,0 +1,19 @@
+--- a/src/lower_mac/tetra_lower_mac.c
++++ b/src/lower_mac/tetra_lower_mac.c
+@@ -302,17 +302,12 @@
+ 					play = false;
+ 				}
+ 			}
+-			if (play && tms->clear_only && tms->own_carrier_hz &&
++			if (play && tms->clear_only &&
+ 			    (tms->t_display_st->slot_speech[tn - 1] != 1 ||
+ 			     tms->t_display_st->slot_e2ee[tn - 1] != 0))
+ 				play = false;
+-			/* SYSINFO downlink is the MCCH; TCH lives on assigned carriers.
+-			 * Encr=0 RESOURCE on this carrier is signalling, not a playable call. */
+-			if (play && tms->own_carrier_hz && tms->t_display_st->dl_freq
+-			    && tms->t_display_st->dl_freq == (int)tms->own_carrier_hz)
+-				play = false;
+ 			if (play && tms->filter_ssi && tms->t_display_st->slot_ssi[tn - 1] != tms->filter_ssi)
+ 				play = false;
+ 			if (play && tms->listen_timeslot == 0) {

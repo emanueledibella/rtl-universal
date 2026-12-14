@@ -1,4 +1,5 @@
 CC = cc
+.DEFAULT_GOAL := all
 CPPFLAGS = -isystem /opt/homebrew/include -Idemod/header -Iutility
 CFLAGS = -O2 -std=c11
 LDFLAGS = -L/opt/homebrew/lib
@@ -10,7 +11,10 @@ ANALOG_TEST_TARGET = tests/analog_frontend_test
 SPECTRUM_TEST_TARGET = tests/spectrum_test
 RECORDING_TEST_TARGET = tests/recording_test
 
-.PHONY: all clean strict test ui ui-check
+.PHONY: all clean strict test ui ui-check tetra
+
+tetra:
+	python3 scripts/setup_tetra.py
 
 all: $(TARGET)
 
@@ -37,6 +41,7 @@ $(RECORDING_TEST_TARGET): tests/recording_test.c utility/recording.c utility/rec
 		-o $@ $(LDFLAGS) -lm
 
 test: $(TARGET) $(ANALOG_TEST_TARGET) $(SPECTRUM_TEST_TARGET) $(RECORDING_TEST_TARGET)
+	python3 -m unittest discover -s tests -p '*_test.py'
 	./$(ANALOG_TEST_TARGET)
 	./$(SPECTRUM_TEST_TARGET)
 	./$(RECORDING_TEST_TARGET)

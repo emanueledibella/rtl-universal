@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node ui/server.mjs",
-    "check": "node --check ui/server.mjs && node --check ui/app.js"
+    "check": "node --check ui/server.mjs && node --check ui/app.js && node --check ui/preferences.js && node --check ui/tetra.mjs && node --check ui/tetra-search.mjs && node --check ui/tetra-audio.js && node --check ui/tetra-status.js",
+    "test": "node --test tests/*_test.mjs"
   }
 }

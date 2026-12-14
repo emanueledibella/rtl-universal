@@ -26,6 +26,7 @@
 #include "modules/header/sonde_module.h"
 #include "modules/header/sstv_module.h"
 #include "modules/header/meteor_module.h"
+#include "modules/header/tetra_module.h"
 #include "demod/header/demodulator.h"
 #include "utility/dashboard.h"
 #include "utility/output.h"
@@ -62,6 +63,7 @@ static adsb_ctx_t g_adsb;
 static sonde_module_t g_sonde;
 static sstv_module_t g_sstv;
 static meteor_module_t g_meteor;
+static tetra_module_t g_tetra = { .iq_fd = STDOUT_FILENO };
 
 static int streq_icase(const char *a, const char *b);
 
@@ -217,6 +219,8 @@ static int streq_icase(const char *a, const char *b) {
 
 static const char *demod_kind_name(demod_kind_t kind) {
     switch (kind) {
+    case DEMOD_KIND_RAW_IQ:
+        return "raw-iq";
     case DEMOD_KIND_AM:
         return "am";
     case DEMOD_KIND_FM:
@@ -378,7 +382,19 @@ static int meteor_run_test_module(void *ctx) {
     return meteor_module_run_test((meteor_module_t *)ctx);
 }
 
+static int tetra_init_module(void *ctx, const demod_config_t *cfg) {
+    return tetra_module_init(ctx, cfg);
+}
+static void tetra_config_module(void *ctx, demod_config_t *cfg) {
+    tetra_module_get_demod_config(ctx, cfg);
+}
+static demod_output_t tetra_output_module(void *ctx) {
+    return tetra_module_get_demod_output(ctx);
+}
+static void tetra_flush_module(void *ctx) { tetra_module_flush(ctx); }
+
 static const module_ops_t g_modules[] = {
+    { "tetra", &g_tetra, tetra_init_module, tetra_config_module, tetra_output_module, tetra_flush_module, NULL },
     { "voice", &g_voice, voice_init_module, voice_fill_demod_config_module, voice_get_demod_output_module, voice_flush_module, NULL                 },
     { "ais",   &g_ais,   ais_init_module,   ais_fill_demod_config_module,   ais_get_demod_output_module,   ais_flush_module,   ais_run_test_module  },
     { "adsb",  &g_adsb,  adsb_init_module,  adsb_fill_demod_config_module,  adsb_get_demod_output_module,  adsb_flush_module,  adsb_run_test_module },
@@ -408,7 +424,8 @@ static const module_ops_t *find_module(const char *name) {
 }
 
 static void usage(const char *prog) {
-    fprintf(stderr, "Usage: %s [freq_mhz] [gain_db] --mode <voice|ais|adsb|sonde|sstv|meteor> [options]\n", prog);
+    fprintf(stderr, "Usage: %s [freq_mhz] [gain_db] --mode <voice|ais|adsb|sonde|sstv|meteor|tetra> [options]\n", prog);
+    fprintf(stderr, "  --tetra-iq-fd <n>   CU8 output to external TETRA decoder, 2.4 MS/s (default: stdout)\n");
     fprintf(stderr, "       %s --mode ais --ais-test\n", prog);
     fprintf(stderr, "       %s --mode adsb --adsb-test\n", prog);
     fprintf(stderr, "       %s --mode ais --ais-payload <hex>\n", prog);
@@ -997,6 +1014,7 @@ static int open_configured_rtlsdr(rtlsdr_dev_t **out, const char *selector,
 
 int main(int argc, char **argv) {
     signal(SIGINT, on_sigint);
+    signal(SIGPIPE, SIG_IGN);
     voice_module_reset(&g_voice);
     sstv_module_reset(&g_sstv);
     meteor_module_reset(&g_meteor);
@@ -1024,6 +1042,7 @@ int main(int argc, char **argv) {
     int spectrum_fd = STDOUT_FILENO;
     int spectrum_fd_explicit = 0;
     int control_fd = -1;
+    int tetra_fd_explicit = 0;
     unsigned int spectrum_fft_size = 1024u;
     double spectrum_fps = 30.0;
     int filter_width_hz = 0;
@@ -1096,6 +1115,15 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "Invalid or missing value for --stats\n");
                 return 1;
             }
+            continue;
+        }
+        if (strcmp(arg, "--tetra-iq-fd") == 0) {
+            if (i + 1 >= argc || !parse_int_arg(argv[++i], &g_tetra.iq_fd)
+                || g_tetra.iq_fd < 0) {
+                fprintf(stderr, "Invalid --tetra-iq-fd\n");
+                return 1;
+            }
+            tetra_fd_explicit = 1;
             continue;
         }
         if (strcmp(arg, "--spectrum") == 0) {
@@ -1494,6 +1522,19 @@ int main(int argc, char **argv) {
     }
 
     recording_format_t audio_recording_format = RECORDING_FORMAT_NONE;
+    if (tetra_fd_explicit && !streq_icase(module->name, "tetra")) {
+        fprintf(stderr, "--tetra-iq-fd requires mode=tetra\n");
+        return 1;
+    }
+    if (streq_icase(module->name, "tetra")) {
+        if ((g_tetra.iq_fd == STDOUT_FILENO && output_get_format() != OUTPUT_FORMAT_QUIET)
+            || g_tetra.iq_fd == STDERR_FILENO || g_tetra.iq_fd == STDIN_FILENO
+            || g_tetra.iq_fd == control_fd
+            || (spectrum_enabled && g_tetra.iq_fd == spectrum_fd)) {
+            fprintf(stderr, "TETRA needs a dedicated IQ descriptor (stdout requires --output quiet)\n");
+            return 1;
+        }
+    }
     recording_format_t iq_recording_format = RECORDING_FORMAT_NONE;
     if (audio_format_explicit && !record_audio_path) {
         fprintf(stderr, "--audio-format requires --record-audio\n");
@@ -1810,6 +1851,7 @@ int main(int argc, char **argv) {
         }
         else if (streq_icase(module->name, "sonde")) freq_opt = "403.000";
         else if (streq_icase(module->name, "sstv")) freq_opt = "145.800";
+        else if (streq_icase(module->name, "tetra")) freq_opt = "391.850";
         else {
             fprintf(stderr, "Voice mode requires a frequency\n");
             demodulator_flush(&g_demod);
